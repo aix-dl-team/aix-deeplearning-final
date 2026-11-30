@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+code/api/data/
+code/api/artifacts/
+.idea/
+.DS_Store
+.gradle/
+build/
+code/backend/artifacts/
+code/backend/data/
+.runtime/

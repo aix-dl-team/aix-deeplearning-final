@@ -1,0 +1,18 @@
+flowchart LR
+    C[Client / Swagger]
+    S[Java 21 · Spring Boot\nValidate → prior count → predict → save]
+    P[Python · FastAPI\nShared build_features · R1 XGBoost\nLoad model once at startup]
+    D[(H2 file DB\nRequests · 17 features · predictions\nDistinct observed PRs)]
+    R[(Redis · optional\nProbability only · TTL 60s\nmodel_version + feature hash)]
+
+    C -->|POST /predict · PR JSON| S
+    S -->|3 result fields + diagnostic headers| C
+    S -->|1. prior count / 4. save and commit| D
+    S -->|2. POST /internal/prepare · every request| P
+    S -->|3. GET / SET · cache-aside| R
+    S -->|MISS / BYPASS: POST /internal/infer| P
+
+    style S fill:#e5f0ff,stroke:#2563eb,stroke-width:2px
+    style P fill:#e9f7ef,stroke:#16a34a,stroke-width:2px
+    style D fill:#f0f4ff,stroke:#6366f1
+    style R fill:#fff7ed,stroke:#ea580c

@@ -6,7 +6,7 @@ toc_label: "목차"
 toc_sticky: true
 ---
 
-> **Blog-In-Progress (2026년 11월 24일 기준).** 데이터 준비, 탐색, 코드 표현 R0~R3 실험까지 진행한 결과다. 틀린 사례 분석, 예측 API 구현, 발표 영상은 12월 8일 최종본에서 채운다.
+> **진행본 — 예측 API 구현·검증은 2026년 11월 30일 반영.** 팀의 R0~R3 실험 결과와 백엔드 구현을 정리했다. 틀린 사례 분석과 발표 영상은 최종본에서 보완한다.
 
 **Members**
 
@@ -343,43 +343,73 @@ AUC와 PR-AUC는 5번 반복한 평균이고, 괄호 안은 5번 중 가장 낮�
 - **코드 표현:** 바뀐 코드를 숫자로 요약한 R1은 적은 비용으로 점수를 확실히 올렸다(AUC +0.035). 단어 빈도를 쓴 R2는 시간을 15~60배, CodeBERT를 쓴 R3는 GPU로도 약 230배 더 쓰고도 R1보다 나아지지 않았다.
 - **테스트:** 테스트를 같이 짠 PR이 더 잘 머지되지는 않았다.
 
-### 향후 계획: 예측 API (설계 단계)
+### 구현: PR 머지 확률 예측 API {#prediction-api}
 
-실험 결과를 실제로 쓸 수 있게, PR 정보를 보내면 머지 확률을 돌려주는 **API**를 만들 계획이다. API는 "주문서를 넣으면 결과를 돌려주는 창구"다. 예를 들어 검사 순서를 정하는 도구가 이 창구에 PR 정보를 보내면, 머지 확률을 받아서 확률이 낮은 PR부터 먼저 보여 줄 수 있다.
+실험에서 선택한 R1 모델을 다른 프로그램에서도 사용할 수 있도록, PR 정보를 보내면 머지 확률을 반환하는 API를 구현했다. 예를 들어 검토 순서를 정하는 도구가 이 API에 PR 정보를 보내고 결과를 참고할 수 있다. API 자체는 PR을 실제 코드에 합치거나 코드를 실행하지 않는다.
 
-- **쓰는 모델:** 실험에서 비용 대비 성능이 가장 좋았던 R1. 우리 환경에서 PR 하나를 처리하는 데 약 3~7밀리초(1밀리초 = 1/1000초)가 걸렸다.
-- **보내는 것(입력):** PR 정보를 담은 JSON. 저장소의 별·포크 수와 언어, PR 제목과 본문, 에이전트 이름, 같은 저장소에 이 PR보다 먼저 올라온 AI PR 수, 커밋별로 바뀐 파일 목록과 파일마다 추가·삭제한 줄 수가 들어간다.
-- **"먼저 올라온 AI PR 수"(`repo_prior_prs`)는 어떻게 채우나:** 학습할 때는 데이터셋 안에서 같은 저장소에 그 PR보다 먼저 만들어진 AI 에이전트 PR을 셌다(R0 피처). GitHub는 이 값을 바로 알려 주지 않으므로, 서버가 지금까지 받은 요청을 저장해 두고 같은 저장소의 이전 요청 수를 세어 넣는다. 셀 방법이 없으면 0을 넣는데, 이때 모델은 그 저장소를 "AI PR이 처음 올라온 곳"으로 보고 계산하므로 확률이 실제와 조금 달라질 수 있다.
-- **받는 것(출력):** 머지 확률, 모델 버전, 처리 시간
-- **결과 저장과 오류 처리:** 요청마다 입력, 확률, 모델 버전을 저장해 두었다가, 나중에 그 PR이 실제로 머지됐는지 붙여서 실제 서비스에서의 정확도를 잰다. 형식이 틀린 요청이나 학습하지 않은 에이전트의 PR에는 오류 코드와 이유를 돌려준다.
-- **가장 중요한 약속:** 예측할 때도 피처를 학습 때와 똑같이 계산해야 한다. 계산이 조금만 달라도 모델이 엉뚱한 확률을 낸다. 그래서 피처 계산을 함수 하나로 만들고 학습 데이터와 대조했다. 무작위로 고른 PR 2,989개에서 피처 17개 값이 모두 같았다.
-- **지금까지 한 것:** 입력·출력 형식, 피처 계산 함수, 모델 파일을 준비했다([`code/api`](https://github.com/aix-dl-team/aix-deeplearning-final/tree/main/code/api)). 서버 구현은 최종본까지 진행한다.
-- **시간이 나면:** GitHub PR 주소만 넣으면 필요한 정보를 자동으로 모으는 기능을 붙인다.
+**구조:** Java/Spring Boot가 입력 검증·이력 집계·저장을 맡고, Python/FastAPI가 제공된 공통 피처 함수와 R1 모델을 실행한다. 모델은 Python 서버 시작 시 한 번 로드한다. Java로 피처 계산을 다시 작성하지 않았다.
 
-요청 JSON 예시는 이렇다(값은 예시).
+![구현한 예측 API 구조](code/backend/docs/architecture.png)
+
+- **입력:** 에이전트, PR 제목·본문, 저장소 별·포크 수·언어, 이전 AI PR 수, 커밋별 파일명과 추가·삭제 줄 수를 담은 JSON.
+- **출력:** `merge_probability`, `model_version`, `elapsed_ms` 세 필드. 시간은 이번 요청의 피처 준비와 실제 추론만 포함하며 HTTP·Redis·DB 시간은 제외한다.
+- **이전 AI PR 수:** 명시한 `repo_prior_prs`는 0도 우선 사용한다. 없으면 저장소와 PR 번호로 구별한 성공 관측 이력에서 현재 PR을 제외하고 센다. 생성 시각이 있으면 엄격히 이전인 PR만 세고, 식별 정보가 없으면 0을 사용한다. GitHub 전체 이력의 실제 개수와는 다른 근사치다.
+- **저장과 오류:** 요청 원문, 피처 17개, 확률·모델 버전·시간을 H2 파일 DB에 저장한다. 형식 오류는 400, 미지원 에이전트·파일 변경 정보 없음은 422, 모델 통신·추론·저장 실패는 500으로 공통 오류 JSON을 반환한다. 실제 머지 정답을 붙이는 칸은 마련했지만 정답 자동 수집과 서비스 정확도 집계는 아직 제공하지 않는다.
+- **선택 캐시:** Redis에는 같은 모델 버전과 실제 입력 피처 해시로 구분한 확률만 기본 60초간 저장한다. HIT에서도 현재 피처 준비는 실행하고 모델 추론만 생략한다. Redis 장애는 캐시를 우회해 추론하지만 모델 서버 장애를 대신할 수는 없다. 캐시 도입에는 학습 목적이 포함되며 일반적인 속도 향상을 보장하지 않는다.
+- **피처 정합성:** 팀이 학습 데이터와 2,989개 PR을 대조한 `pr_features.build_features()`를 그대로 사용한다. 이번 백엔드 검증은 그 전체 데이터 대조를 재실행한 것이 아니다. 모델·메타데이터·피처·원본 예측 코드 네 파일을 보존했다.
+
+실제 요청에 사용한 제공 예제는 다음과 같다.
 
 ```json
 {
   "agent": "Claude_Code",
   "title": "fix: handle empty config file",
-  "body": "빈 설정 파일을 읽을 때 생기는 오류를 고쳤습니다.",
-  "repo": {"stars": 350, "forks": 40, "language": "Python"},
+  "body": "빈 설정 파일을 읽을 때 생기는 오류를 고쳤습니다. 테스트를 추가했습니다.",
+  "repo": {
+    "full_name": "example-org/example-repo",
+    "stars": 350,
+    "forks": 40,
+    "language": "Python"
+  },
   "repo_prior_prs": 5,
   "commits": [
-    {"sha": "a1b2c3d", "files": [
-      {"filename": "src/config.py", "additions": 12, "deletions": 3},
-      {"filename": "tests/test_config.py", "additions": 25, "deletions": 0}
-    ]}
+    {
+      "sha": "a1b2c3d",
+      "files": [
+        {
+          "filename": "src/config.py",
+          "additions": 12,
+          "deletions": 3
+        },
+        {
+          "filename": "tests/test_config.py",
+          "additions": 25,
+          "deletions": 0
+        }
+      ]
+    }
   ]
 }
 ```
 
-응답 예시: `{"merge_probability": 0.9165, "model_version": "r1-xgb-20260331", "elapsed_ms": 4.2}`
+2026년 11월 30일 로컬 Java Swagger에서 얻은 실제 응답은 다음과 같다. 이 단발 요청의 `elapsed_ms`와 아래 캡처는 같은 실행이며, 원래 모델 실험의 4코어 가상 환경 3~7ms와 구분한다.
+
+```json
+{"merge_probability":0.9165,"model_version":"r1-xgb-20260331","elapsed_ms":3.771}
+```
+
+![Java 예측 API 실제 성공 응답](assets/backend/java-predict.jpg)
+
+![미지원 에이전트의 실제 422 응답](assets/backend/java-error-422.jpg)
+
+실행은 저장소 루트의 `./run_stack.sh`, 전체 검증은 `./verify_project.sh`로 재현할 수 있다. 실제 CLI·직접 Python API·Java API의 확률 일치, 원문과 17개 피처 저장, 캐시 적중·만료, Redis와 모델 서버의 중단·복구, 같은 저장소 동시 요청, 재시작 후 DB 보존을 확인하는 절차를 제공한다. 검증 결과와 측정 조건은 [백엔드 보고 자료](https://github.com/aix-dl-team/aix-deeplearning-final/blob/main/code/backend/docs/BACKEND_REPORT.md), 입력·출력 약속은 [API 명세](https://github.com/aix-dl-team/aix-deeplearning-final/blob/main/code/api/API_SPEC.md), 환경 준비는 [실행 안내](https://github.com/aix-dl-team/aix-deeplearning-final/blob/main/code/backend/README.md)에 기록했다.
+
+**남은 확장:** GitHub PR 주소로 정보를 자동 수집하는 기능과 공용 배포. 현재 완료한 범위는 준비된 PR JSON을 받는 로컬 API다.
 
 ### 역할 분담
 
 - 강현빈: R3(CodeBERT 임베딩) 실험
-- 전성민: 예측 API(백엔드) 설계와 구현 (요청 처리, 모델 호출 연결, 결과 저장, 오류 처리)
+- 전성민: Java/Spring Boot 예측 API, 내부 Python 모델 연결, H2 이력·Redis 캐시, 입력 검증·오류 처리, 통신·장애 복구 검증과 실행·인계 자료
 - 정하랑: 데이터 수집·전처리, 데이터 탐색, R0~R2 실험과 피처 계산 함수, 블로그 작성
 
 ---
@@ -420,5 +450,3 @@ AUC와 PR-AUC는 5번 반복한 평균이고, 괄호 안은 5번 중 가장 낮�
 | API | 다른 프로그램이 요청을 보내면 결과를 돌려주는 창구 |
 | JSON | 프로그램끼리 정보를 주고받을 때 쓰는 글자 형식. `{"이름": 값}` 모양 |
 | 백엔드 | 사용자 눈에 보이지 않는 서버 쪽에서 요청을 처리하는 부분 |
-</content>
-</invoke>
