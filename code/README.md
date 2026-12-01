@@ -22,6 +22,7 @@
 | 8 | `python3 summarize_seeds.py` | 5번 평균·범위, 부트스트랩 95% 범위 | `results/summary_seeds.json` |
 | 9 | `REPS=3 python3 bench.py pr_pandas_all pr_pandas_cols pr_duckdb` 와 `REPS=1 python3 bench.py cd_pandas_all cd_pandas_cols cd_duckdb` | pandas vs DuckDB 메모리·시간 (PR 테이블 3번, 파일 변경 테이블 1번 측정) | `results/bench.json` |
 | 10 | `python3 fig_results.py` | 결과 그래프 7~9, PR 1,000개당 비용 | `results/cost_per_1k.json` |
+| 11 | `python3 error_sample.py` | 틀린 사례 분석용 PR 50개 뽑기 (R1, 5번 반복 평균 확률 기준) | `results/error_analysis/sample.csv`, `stats.json` |
 
 - 블로그의 모델 성능 숫자는 `results/summary_seeds.json`(5번 반복 평균)에서 왔다.
 - `results/models.json`은 `train_eval.py`로 한 번 학습한 결과이고, 피처 중요도(gain)를 볼 때 썼다.
@@ -33,4 +34,5 @@
 - `backend/`: Java/Spring Boot 외부 API·검증·H2 이력·Redis 캐시. [실행·리뷰 안내](backend/README.md), [아키텍처](backend/docs/architecture.png), [실제 Java 연동 결과](backend/docs/BACKEND_REPORT.md)를 참고한다.
 - `api/`: [공동 API 명세](api/API_SPEC.md), 공통 피처 함수와 R1 모델, Java에서 호출하는 내부 FastAPI(`model_server.py`). `backend_app.py`와 [README_BACKEND.md](api/README_BACKEND.md)·[BACKEND_REPORT.md](api/BACKEND_REPORT.md)는 이전 Python+SQLite 초안 자료다.
 - `r3/`: CodeBERT 임베딩(R3) 실험 노트북(Colab용)과 실행 가이드. 표본 데이터 `r3_sample.parquet`(약 79MB)은 용량 때문에 저장소에 올리지 않고 따로 전달한다.
+- `results/error_analysis/`: 틀린 사례 분석(블로그 결과 4). `sample.csv`는 뽑은 PR 50개, `stats.json`은 그룹별 개수, `틀린사례분석_R1.xlsx`는 PR마다 이유 코드·근거·확신도를 적은 분석표와 자동 집계다. 분류는 AI 도구(Claude)가 각 PR의 대화 기록을 읽고 1차로 했다.
 - `results/r3_hyunbin/`: R3(CodeBERT) 실험 결과. `r3/r3_codebert.ipynb`를 구글 Colab(T4 GPU)에서 돌린 결과(`r3_results.json`, 평가 PR 3만 개 예측 `r3_preds.parquet`). 블로그 결과 3의 숫자는 여기서 왔다.
