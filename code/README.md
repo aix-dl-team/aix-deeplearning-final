@@ -30,6 +30,7 @@
 
 ## 그 밖의 폴더
 
-- `api/`: 예측 API용 입력·출력 형식(`API_SPEC.md`), 학습과 똑같이 피처를 계산하는 `pr_features.py`, R1 모델 파일과 `predict.py`, 참고용 서버 예시. 백엔드 담당이 이 폴더를 가져다 쓴다.
+- `backend/`: Java/Spring Boot 외부 API·검증·H2 이력·Redis 캐시. [실행·리뷰 안내](backend/README.md), [아키텍처](backend/docs/architecture.png), [실제 Java 연동 결과](backend/docs/BACKEND_REPORT.md)를 참고한다.
+- `api/`: [공동 API 명세](api/API_SPEC.md), 공통 피처 함수와 R1 모델, Java에서 호출하는 내부 FastAPI(`model_server.py`). `backend_app.py`와 [README_BACKEND.md](api/README_BACKEND.md)·[BACKEND_REPORT.md](api/BACKEND_REPORT.md)는 이전 Python+SQLite 초안 자료다.
 - `r3/`: CodeBERT 임베딩(R3) 실험 노트북(Colab용)과 실행 가이드. 표본 데이터 `r3_sample.parquet`(약 79MB)은 용량 때문에 저장소에 올리지 않고 따로 전달한다.
 - `results/r3_hyunbin/`: R3(CodeBERT) 실험 결과. `r3/r3_codebert.ipynb`를 구글 Colab(T4 GPU)에서 돌린 결과(`r3_results.json`, 평가 PR 3만 개 예측 `r3_preds.parquet`). 블로그 결과 3의 숫자는 여기서 왔다.

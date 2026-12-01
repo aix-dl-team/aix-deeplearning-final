@@ -1,0 +1,245 @@
+{
+  "result": "PASS",
+  "started_at": "2026-11-30T15:13:50.092525+09:00",
+  "finished_at": "2026-11-30T15:14:18.308176+09:00",
+  "tests_reexecuted": true,
+  "java_tests": {
+    "tests": 142,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "python_tests": {
+    "tests": 135,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "python_test_groups": {
+    "tests.test_api": 56,
+    "tests.test_model_server": 58,
+    "tests.test_stack_verifier": 21
+  },
+  "shared_model_files_unchanged": {
+    "code/api/predict.py": true,
+    "code/api/pr_features.py": true,
+    "code/api/model_r1.json": true,
+    "code/api/model_meta.json": true
+  },
+  "communication": {
+    "persisted_request_after_restart": "4b6306d6-5ba3-4351-9c1e-73299b0a7cce",
+    "direct_model_response": {
+      "merge_probability": 0.9165,
+      "model_version": "r1-xgb-20260331",
+      "elapsed_ms": 2.246
+    },
+    "split_model_response": {
+      "merge_probability": 0.9165,
+      "model_version": "r1-xgb-20260331",
+      "inference_elapsed_ms": 3.426
+    },
+    "requests": [
+      {
+        "status": 200,
+        "body": {
+          "merge_probability": 0.9165,
+          "model_version": "r1-xgb-20260331",
+          "elapsed_ms": 2.557
+        },
+        "http_ms": 168.378,
+        "cache": "MISS",
+        "request_id": "26f4374d-e488-41e7-ad29-168ecb33f020",
+        "feature_count": 17,
+        "cache_key": "prmerge:v1:r1-xgb-20260331:5295cd55bcc6ba301a71404657558315378d1a53975f32696e793e67f03e266f"
+      },
+      {
+        "status": 200,
+        "body": {
+          "merge_probability": 0.9165,
+          "model_version": "r1-xgb-20260331",
+          "elapsed_ms": 0.042
+        },
+        "http_ms": 4.003,
+        "cache": "HIT",
+        "request_id": "d162ac98-2462-4626-8f1a-35acd74c7440",
+        "feature_count": 17,
+        "cache_key": "prmerge:v1:r1-xgb-20260331:5295cd55bcc6ba301a71404657558315378d1a53975f32696e793e67f03e266f"
+      }
+    ],
+    "real_model_calls": {
+      "prepare": 2,
+      "infer": 1
+    },
+    "invalid_unicode_status": 400,
+    "valid_unicode_preserved": true,
+    "direct_python_java_parity_cases": [
+      {
+        "name": "agent_Claude_Code",
+        "probability": 0.9165,
+        "features_match": true
+      },
+      {
+        "name": "agent_Copilot",
+        "probability": 0.9244,
+        "features_match": true
+      },
+      {
+        "name": "agent_OpenAI_Codex",
+        "probability": 0.9053,
+        "features_match": true
+      },
+      {
+        "name": "agent_Cursor",
+        "probability": 0.7977,
+        "features_match": true
+      },
+      {
+        "name": "agent_Devin",
+        "probability": 0.6057,
+        "features_match": true
+      },
+      {
+        "name": "agent_Google_Jules",
+        "probability": 0.6068,
+        "features_match": true
+      },
+      {
+        "name": "all_nullable_file_values",
+        "probability": 0.0233,
+        "features_match": true
+      },
+      {
+        "name": "empty_commits_files_fallback",
+        "probability": 0.9165,
+        "features_match": true
+      },
+      {
+        "name": "multiple_commits_repeated_files",
+        "probability": 0.9113,
+        "features_match": true
+      },
+      {
+        "name": "nonempty_commits_precedence",
+        "probability": 0.9165,
+        "features_match": true
+      }
+    ]
+  },
+  "integration": {
+    "cached": {
+      "requests": 30,
+      "http_median_ms": 2.385,
+      "http_p95_ms": 2.525,
+      "cache_statuses": [
+        "HIT"
+      ],
+      "scope": "macOS local loopback, sequential identical example, 5 warmups; not load test"
+    },
+    "no_cache": {
+      "requests": 30,
+      "http_median_ms": 5.3515,
+      "http_p95_ms": 6.671,
+      "cache_statuses": [
+        "BYPASS"
+      ],
+      "scope": "macOS local loopback, sequential identical example, 5 warmups; not load test"
+    }
+  },
+  "environment": {
+    "platform": "macOS-26.7.3-arm64-arm-64bit",
+    "python": "3.12.14 (main, Aug 25 2026, 13:50:33) [Clang 22.1.3 ]",
+    "packages": {
+      "xgboost": "3.2.0",
+      "pandas": "2.3.3",
+      "numpy": "2.3.5",
+      "scikit-learn": "1.7.2",
+      "fastapi": "0.165.0",
+      "uvicorn": "0.54.0",
+      "httpx": "0.28.1",
+      "pytest": "9.2.0"
+    },
+    "git_head": "3fa08a4d1575c9fbc051aea2c4bac441895b5f9a",
+    "native_redis_fresh_install": {
+      "result": "PASS",
+      "verified_at": "2026-11-30T15:15:59.754553+09:00",
+      "source_archive_sha256": "c0cb381cefb09c4bf330d5c39b90edcbda04f892a56f77d05acd056e89e70403",
+      "versions": {
+        "redis-server": "Redis server v=8.4.8 sha=00000000:1 malloc=libc bits=64 build=cb439df446d764eb",
+        "redis-cli": "redis-cli 8.4.8"
+      },
+      "active_runtime_unchanged": true,
+      "scope": "Separate preparation check: fresh extraction/build/install from verified cached official archive in isolated directory; no active runtime changes"
+    }
+  },
+  "sha256": {
+    "code/api/predict.py": "9be1f3e0e7c236dab59a49d1a96898848d3de1af3aa017aa276e9927e0bace62",
+    "code/api/pr_features.py": "4091dc5dfa65026661530af9e8df8682335a11517654e8eb2a7193b8bbca39f5",
+    "code/api/model_r1.json": "ae01eacedc48d0f6721ed3598aee3e010dc904166de17dd38d814069e2f024ec",
+    "code/api/model_meta.json": "0921dc7567cd811cfbb79bb1b09d13a431bb2f90fc08c81bd52d12c65ef0f1aa",
+    "code/api/model_server.py": "60e21c300555db5e8a1ddc4ae39a5d5793ac40549049556d849f30ba97087393",
+    "code/api/request_schema.py": "c88b00ddd9cdf374af495262e6be4d2591c417f68a27ab40ce58f184368e52f7",
+    "code/backend/build/libs/pr-merge-backend-0.0.1-SNAPSHOT.jar": "e506b61c5acbfd5eecaef0d014893de0225415604c15f79c4a39fd4a5b07e61e",
+    "code/backend/src/main/java/com/aix/prmerge/PrMergeBackendApplication.java": "28eaa08a88a8ab36b184cfebfea0f400e409fcd5862e9641566c727b47d13962",
+    "code/backend/src/main/java/com/aix/prmerge/cache/PredictionCache.java": "013cee14c0c7ef7bf2a6604d5d91f66848fd52aa5570ff33506cdee1265175d5",
+    "code/backend/src/main/java/com/aix/prmerge/cache/RedisPredictionCache.java": "d66fc0541a7e6da0b038cb742cd162f5285e6b1b205d22e817b398ca6a2a4f4c",
+    "code/backend/src/main/java/com/aix/prmerge/health/HealthController.java": "cc93f8122782eea28b0514ac7607a8fb3a0e090d1c99e50aa7629caa3ce23dde",
+    "code/backend/src/main/java/com/aix/prmerge/persistence/PredictionStore.java": "66b2f39e71680f5ac44c2ff3edbb74999cd9d24b8ed47ffa43b127f758b82a23",
+    "code/backend/src/main/java/com/aix/prmerge/model/ModelVersionChangedException.java": "e2f1fce0f5358f990131dcc0288143a4f44d74b85b78df3da4a31fa2f52101f4",
+    "code/backend/src/main/java/com/aix/prmerge/model/InferenceClient.java": "d343d3b9ba2d384ceaa9bea89f95ff9639e864d124e838abf9709be61a52d252",
+    "code/backend/src/main/java/com/aix/prmerge/model/ModelPrediction.java": "ed95423c691e8b972ceaded1bdeda14702cdfdcc67ea4eba40415ce7b28796d6",
+    "code/backend/src/main/java/com/aix/prmerge/model/PreparedPrediction.java": "5f55f522cb4a8e526903a82d29694184231e83799792a47a2e9b2e8146a83749",
+    "code/backend/src/main/java/com/aix/prmerge/api/ApiException.java": "9f9cf0258a07df64f14fcf47403e497d4048ed349d712900b9455686da472e65",
+    "code/backend/src/main/java/com/aix/prmerge/api/ApiErrorResponse.java": "9d984b7b880251db1742ea8f53fc89fa24cf601b40c241065ee88c0ff4b6c0c0",
+    "code/backend/src/main/java/com/aix/prmerge/api/PredictionController.java": "f093598102657026af4796737f2ef077eb8ddbd1d7e4473e9cc576c359118d74",
+    "code/backend/src/main/java/com/aix/prmerge/api/ApiExceptionHandler.java": "1513eb9142040c02a9ef42624227a58fc9a059586b614a000f5007a996d8e5ed",
+    "code/backend/src/main/java/com/aix/prmerge/api/PredictionResponse.java": "7e12f04d0491d288349a1f5cde530db1eb700cecce1667d7adae54d802a12b71",
+    "code/backend/src/main/java/com/aix/prmerge/api/PredictionHistoryController.java": "69ab1984af90ad3b8166d2acdba2661c4763811694b578aea8c1503dd2fb12ef",
+    "code/backend/src/main/java/com/aix/prmerge/api/ValidatedRequest.java": "f14c9d2e97a582c8bd4e2b4cd36c72cef7d5b6b204a32147531dd7423fa0d613",
+    "code/backend/src/main/java/com/aix/prmerge/api/RequestValidator.java": "f94fcdcb18778c6a1b4b1231253efcaebad929d6ca1cac4b7648adce9dc6e010",
+    "code/backend/src/main/java/com/aix/prmerge/api/ApiExamples.java": "f97e5b3d1811b3e9c40a01850262050b4e2430196ab6ceeded53b6026d30657a",
+    "code/backend/src/main/java/com/aix/prmerge/api/ApiDocumentation.java": "c95ba5ebfe4df309c564a8b8b13ad32ec5fbd4de5b8775373b4cc0536e1753af",
+    "code/backend/src/main/java/com/aix/prmerge/service/PredictionOutcome.java": "4e6c09434e4203c83005eefaee3721e9d3455468a63c1ab59964e71ed4128fc5",
+    "code/backend/src/main/java/com/aix/prmerge/service/PredictionService.java": "438121f543e2674b06da5f2bd17d08d61f4633bb995241d9fa524d1c08bfa12f",
+    "code/backend/src/main/resources/schema.sql": "fd2aa251384a16f5238b3cf3c845bcc0a5c1422f283b0561f965cbddc332bdfd",
+    "code/backend/src/main/resources/application.yaml": "168c004938001e1e6dfc783edaa1d35a6de08e8d054aad6070faacbcdbc19e2c",
+    "code/backend/src/test/java/com/aix/prmerge/PrMergeBackendApplicationTests.java": "797974b7c382ebce33da3f4f2fd2ced755bf5575e0ee56e7f3f6cef4ee43871d",
+    "code/backend/src/test/java/com/aix/prmerge/cache/RedisPredictionCacheTests.java": "31458649f9aab818a6ba62381c89ec9ae2dd1214c9ffd8642f30af414a9f5878",
+    "code/backend/src/test/java/com/aix/prmerge/persistence/PredictionStoreTests.java": "72d8d5616e796b07bf04c295d48218e769826085307280a2e80d56fa33bd11fc",
+    "code/backend/src/test/java/com/aix/prmerge/model/InferenceClientTests.java": "1b1c4d88094457ab7367a9f05e928a6b2cb00f020e61111553086e6e3f6faafb",
+    "code/backend/src/test/java/com/aix/prmerge/api/PredictionControllerTests.java": "07754d618fc36c5c9e92ebb96f8d038739d9e973eea28dc94427bfd609253699",
+    "code/backend/src/test/java/com/aix/prmerge/api/RequestValidatorTests.java": "b9a18e435e2b53193ef2783377660ede1e6f62b29c234b7b5c0f012786bcb8d9",
+    "code/backend/src/test/java/com/aix/prmerge/service/PredictionServiceTests.java": "3e2874846a2c542243ef2bae1b732c36849400d21b1d782a3af6453aabf7bfb1",
+    "code/api/prediction_store.py": "0f4c9e38783c1b004d2cbe936d63a61deb78eacf58b9717d83226aa671bd49da",
+    "code/api/test_pr_features.py": "7ffd8ecbe8b37446f13893d4df8169f417c7cc0c53a66f1bf5de02af322e412c",
+    "code/api/smoke_api.py": "3f552120c5e62ab016c4317aec6064820ab904611403efb9de4610ceabc7860d",
+    "code/api/backend_app.py": "e1eda813b3218b0f121ec8aa18bd56aa07eb2adc24009ab791a8f7f102eb6ddc",
+    "code/api/train_api_model.py": "197f359602fcdfe0645231b006effeb2a7dd5d33ba734ae6be39a5ccab6975e1",
+    "code/api/server_example.py": "5b43fc68a1942cecb75b78ce937b6e76b21d5ece15d5aa8c0bae7511dba48818",
+    "tests/test_api.py": "578125db6b7942269573deebef7ceadbb93b35b06ed8b1568a50cb3752a508a8",
+    "tests/test_stack_verifier.py": "ba7a26f9873d8535b2e579d8918898f95fd29977fb71c62b989a9a21033658d1",
+    "tests/test_model_server.py": "6b3dc1ebe373a70333aef569e72aa6fea9819f070c073f539e8ad1ad2eac95a0",
+    "scripts/verify_stack.py": "e42e163418bf940d6e1c3a1edf893e227b64fc6e1075e819a07168d2c1ae5b05",
+    "scripts/install_redis.py": "f22f17d90f6031a22f3db4470a94e822c047df6534adf5b1b36293c1698d578b",
+    "scripts/local_stack.py": "8a6cc8abe5f8b3ca2401df08d3bc05cfa7553db78e8c12e531dc5d2834e75dbc",
+    "scripts/verify_project.py": "8e2123a5c11eb670fb5e34e0da366090d4a58d5156004ffd0052b253c8a1ea55",
+    "scripts/package_backend.py": "f485c51b732f9ef5c749505e1fda5e10dd445574c6c20fab59a1019a1fe8024e",
+    "scripts/render_architecture.py": "cccf910e052d466ba9e9687c92985b7f6e6145599582bb3c9c53ab5e29e6134a",
+    "verify_project.sh": "d2f8c01805a6fa253512e0feb044633f0e4c359fbc029cfe6d6f10416800dabf",
+    "stop_stack.sh": "05f0ff56e0069c57e63d28b867229dd28be1a3b481dd7e5626a350f7ac0cc7d5",
+    "run_api.sh": "4dbc32d0e57a63dab3473c3611a33415943156cd8a0590f566e2c2f358cd6055",
+    "run_stack.sh": "75bcb255ec65e3c20b04b50ddc052c450a84bc2b17edb62a5ee87a7a6d48e086",
+    "run_python.sh": "d4271dcf8a202449dc500a3b8694ec9d3c5c1e2010e2ac4056726b7e281d3483",
+    "code/backend/build.gradle": "000d0705a744862cca115bd913e9a5ab4c9ab54dc851e6cfae2f14a69f5942cf",
+    "code/backend/settings.gradle": "081abeb8863642cef4772d673e216fef4c02e90ea40c0089e122b4884baf1944",
+    "code/backend/gradlew": "fb68debc1b1acf8ec55dc0d5e5495e1dedd0bd6b61f304bee61613eeb2bd9b92",
+    "code/backend/gradlew.bat": "fedad02c18e266ec094995a5751b7fe1eb6e74f66bf75db64fae2e50eb22c234",
+    "pytest.ini": "c809c969ec7e11b9ff37784e9c6fcc0b7c5148d168e18b05aed797e03fbd6ead",
+    "code/backend/gradle/wrapper/gradle-wrapper.jar": "b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13",
+    "code/backend/gradle/wrapper/gradle-wrapper.properties": "a180163249c7252412ddaee1c7adcf59f6494b1183136f690fbd9a3b8aaed00e",
+    "code/api/requirements.txt": "363e3e90385822b7c98d8eacc9b8388c866e29145d61694684a873cae5e7f6d1",
+    "code/api/requirements-dev.txt": "d4cc108e8dfee07a65103f68671d4ea79309fb1f5604309b8c9b11896d471c5d",
+    "code/api/requirements-lock.txt": "e12754efa339673dbe1b15bfc282e05ebcb9f044ad7211cc37575579ff800367",
+    "code/backend/src/test/resources/application.properties": "4df74f82980ecf02cb93e7fbbb338905e0234bc7d7cd1682562e1ce2a4e6691c"
+  },
+  "scope": "Local HTTP and native Redis/H2 verification; not model-accuracy evaluation or production load testing"
+}
