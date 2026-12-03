@@ -12,7 +12,9 @@ toc_sticky: true
 - 전성민, 컴퓨터소프트웨어학부
 - 정하랑, 컴퓨터소프트웨어학부
 
-**발표 영상:** (녹화 후 이 자리에 넣는다)
+**발표 영상:** [https://youtu.be/tNz7cEBmwsI](https://youtu.be/tNz7cEBmwsI) (8분 26초, 발표: 강현빈)
+
+{% include video id="tNz7cEBmwsI" provider="youtube" %}
 
 **목차**
 
