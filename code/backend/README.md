@@ -6,7 +6,7 @@ Spring Boot가 PR 요청을 검증하고, Python 모델 API로 피처를 준비�
 
 ## 먼저 실행하기
 
-저장소 루트(`final_project`)에서:
+저장소 루트에서:
 
 ```sh
 ./run_stack.sh

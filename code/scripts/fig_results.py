@@ -28,7 +28,7 @@ for k,(pre,title) in enumerate([("pr","PR 테이블 (362MB)"),("cd","파일 변�
     ax[k].set_xticks(range(3), [r[0] for r in rows]); ax[k].set_ylim(0, 2900); ax[k].set_ylabel("최대 메모리 (MB)"); ax[k].set_title(title); ax[k].grid(axis="x", visible=False)
 fig.suptitle("같은 집계를 세 방식으로: 최대 메모리와 시간 (메모리 약 4GB 가상 환경, 2.2GB를 넘으면 중단)", fontweight="bold", color=INK)
 fig.tight_layout(); fig.savefig(f"{FIG}/fig8_bench.png"); plt.close(fig)
-# 9. 표현별 성능 vs 비용 (같은 표본, 5번 반복 평균). R3는 Colab(T4 GPU)에서 현빈이 측정
+# 9. 표현별 성능 vs 비용 (같은 표본, 5번 반복 평균). R3는 Colab(T4 GPU)에서 측정
 med = lambda v: float(np.median(v))
 r0_cost = med(BT["build_r0_sec"]) / BT["n_pr_r0_input"] * 1000
 r1_cost = r0_cost + med(BT["build_r1_sec"]) / BT["n_pr_r1_input"] * 1000
