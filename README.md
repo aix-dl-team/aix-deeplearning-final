@@ -33,7 +33,7 @@ R1까지는 들인 만큼 좋아졌지만, R2와 R3는 시간을 훨씬 더 쓰�
 
 - **실험 다시 하기:** [code/README.md](code/README.md)의 순서대로 실행한다.
 - **예측 API:** 저장소 루트에서 `./run_stack.sh`로 Java(8080)·Python 모델(8001)·Redis(6380)를 실행하고 `./stop_stack.sh`로 끈다. Redis 없이 쓰려면 `./run_stack.sh --no-cache`. 환경 준비는 [code/backend/README.md](code/backend/README.md), 전체 검증은 `./verify_project.sh`.
-- 백엔드 자료: [아키텍처 그림](code/backend/docs/architecture.png) · [구현·검증 보고](code/backend/docs/BACKEND_REPORT.md) · [코드 리뷰 순서](code/backend/docs/CODE_REVIEW.md) · [Redis 실습](code/backend/docs/REDIS_LAB.md) · [인계·데모 순서](code/backend/docs/HANDOFF.md) · [검증 요약](code/backend/docs/verification-summary.json)
+- 백엔드 자료: [아키텍처 그림](code/backend/docs/architecture.png) · [구현·검증 보고](code/backend/docs/BACKEND_REPORT.md) · [장애 테스트 36가지](code/backend/docs/FAILURE_TESTS.md) · [코드 리뷰 순서](code/backend/docs/CODE_REVIEW.md) · [Redis 실습](code/backend/docs/REDIS_LAB.md) · [인계·데모 순서](code/backend/docs/HANDOFF.md) · [검증 요약](code/backend/docs/verification-summary.json)
 - `code/api/backend_app.py`, [README_BACKEND.md](code/api/README_BACKEND.md), [BACKEND_REPORT.md](code/api/BACKEND_REPORT.md)는 Java 백엔드 이전의 Python+SQLite 초안 자료다(`./run_api.sh`).
 
 ## 팀
@@ -41,5 +41,5 @@ R1까지는 들인 만큼 좋아졌지만, R2와 R3는 시간을 훨씬 더 쓰�
 | 이름 | 학과 | 역할 |
 | --- | --- | --- |
 | 강현빈 | 컴퓨터소프트웨어학부 | R3(CodeBERT 임베딩) 실험, 틀린 사례 분석, 발표 영상(녹음·발표) |
-| 전성민 | 컴퓨터소프트웨어학부 | 예측 API 구현(Java/Spring Boot, Python 모델 서버 연결, H2·Redis, 테스트) |
+| 전성민 | 컴퓨터소프트웨어학부 | 예측 API 구현(Java/Spring Boot, Python 모델 서버 연결, H2·Redis, 테스트와 고장 시험) |
 | 정하랑 | 컴퓨터소프트웨어학부 | 데이터 수집·전처리, 데이터 탐색, R0~R2 실험, 피처 계산 함수, 블로그 작성 |
