@@ -35,3 +35,20 @@ CREATE TABLE IF NOT EXISTS prediction_log (
 
 CREATE INDEX IF NOT EXISTS prediction_log_requested
     ON prediction_log(requested_at DESC);
+
+CREATE TABLE IF NOT EXISTS idempotency_locks (
+    idempotency_key VARCHAR(128) PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS idempotency_results (
+    idempotency_key VARCHAR(128) PRIMARY KEY,
+    request_hash CHAR(64) NOT NULL,
+    request_id VARCHAR(128) NOT NULL,
+    merge_probability DOUBLE PRECISION NOT NULL CHECK (merge_probability >= 0 AND merge_probability <= 1),
+    model_version VARCHAR(128) NOT NULL,
+    elapsed_ms DOUBLE PRECISION NOT NULL CHECK (elapsed_ms >= 0),
+    cache_status VARCHAR(32) NOT NULL,
+    processing_ms DOUBLE PRECISION NOT NULL CHECK (processing_ms >= 0),
+    completed_at TIMESTAMP(9) WITH TIME ZONE NOT NULL,
+    CONSTRAINT idempotency_result_log FOREIGN KEY (request_id) REFERENCES prediction_log(request_id)
+);

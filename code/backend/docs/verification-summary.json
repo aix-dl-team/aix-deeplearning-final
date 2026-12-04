@@ -1,24 +1,26 @@
 {
   "result": "PASS",
-  "started_at": "2026-12-04T09:16:26.255517+09:00",
-  "finished_at": "2026-12-04T09:17:13.824176+09:00",
+  "started_at": "2026-12-04T09:51:39.372532+09:00",
+  "finished_at": "2026-12-04T09:53:27.024781+09:00",
   "tests_reexecuted": true,
   "java_tests": {
-    "tests": 207,
+    "tests": 260,
     "failures": 0,
     "errors": 0,
     "skipped": 0
   },
   "python_tests": {
-    "tests": 196,
+    "tests": 263,
     "failures": 0,
     "errors": 0,
     "skipped": 0
   },
   "python_test_groups": {
     "tests.test_api": 56,
-    "tests.test_model_server": 113,
-    "tests.test_stack_verifier": 27
+    "tests.test_model_server": 142,
+    "tests.test_resilient_client": 7,
+    "tests.test_stack_verifier": 31,
+    "tests.test_supervisor": 27
   },
   "shared_model_files_unchanged": {
     "code/api/predict.py": true,
@@ -27,16 +29,16 @@
     "code/api/model_meta.json": true
   },
   "communication": {
-    "persisted_request_after_restart": "c7be6683-e55c-4566-94f8-3e0bebde70bc",
+    "persisted_request_after_restart": "a2f38e37-42ff-4b35-876b-c1a2de95751a",
     "direct_model_response": {
       "merge_probability": 0.9165,
       "model_version": "r1-xgb-20260331",
-      "elapsed_ms": 2.199
+      "elapsed_ms": 2.155
     },
     "split_model_response": {
       "merge_probability": 0.9165,
       "model_version": "r1-xgb-20260331",
-      "inference_elapsed_ms": 3.631
+      "inference_elapsed_ms": 3.356
     },
     "requests": [
       {
@@ -44,11 +46,11 @@
         "body": {
           "merge_probability": 0.9165,
           "model_version": "r1-xgb-20260331",
-          "elapsed_ms": 2.564
+          "elapsed_ms": 2.501
         },
-        "http_ms": 168.977,
+        "http_ms": 171.355,
         "cache": "MISS",
-        "request_id": "3cb74ed8-2b3e-4919-9e56-95becafe84b1",
+        "request_id": "e3460a14-b032-4137-853d-1b65c159d318",
         "feature_count": 17,
         "cache_key": "prmerge:v1:r1-xgb-20260331:5295cd55bcc6ba301a71404657558315378d1a53975f32696e793e67f03e266f"
       },
@@ -57,11 +59,11 @@
         "body": {
           "merge_probability": 0.9165,
           "model_version": "r1-xgb-20260331",
-          "elapsed_ms": 0.046
+          "elapsed_ms": 0.037
         },
-        "http_ms": 4.095,
+        "http_ms": 4.979,
         "cache": "HIT",
-        "request_id": "e732d65b-3258-43e4-9f1c-ade594bf2473",
+        "request_id": "598e0bac-c6a9-4c79-a3e3-1d7d9aee21a1",
         "feature_count": 17,
         "cache_key": "prmerge:v1:r1-xgb-20260331:5295cd55bcc6ba301a71404657558315378d1a53975f32696e793e67f03e266f"
       }
@@ -128,8 +130,8 @@
   "integration": {
     "cached": {
       "requests": 30,
-      "http_median_ms": 2.4234999999999998,
-      "http_p95_ms": 2.645,
+      "http_median_ms": 2.6425,
+      "http_p95_ms": 3.694,
       "cache_statuses": [
         "HIT"
       ],
@@ -137,8 +139,8 @@
     },
     "no_cache": {
       "requests": 30,
-      "http_median_ms": 5.4,
-      "http_p95_ms": 5.921,
+      "http_median_ms": 5.404,
+      "http_p95_ms": 6.157,
       "cache_statuses": [
         "BYPASS"
       ],
@@ -158,61 +160,77 @@
       "httpx": "0.28.1",
       "pytest": "9.2.0"
     },
-    "git_head": "943e8fd83174f8890be558c455ba88f14e02a902"
+    "git_head": "2363e46940cfb25ed02f4529afbef564fef0c342"
   },
   "sha256": {
     "code/api/predict.py": "9be1f3e0e7c236dab59a49d1a96898848d3de1af3aa017aa276e9927e0bace62",
     "code/api/pr_features.py": "4091dc5dfa65026661530af9e8df8682335a11517654e8eb2a7193b8bbca39f5",
     "code/api/model_r1.json": "ae01eacedc48d0f6721ed3598aee3e010dc904166de17dd38d814069e2f024ec",
     "code/api/model_meta.json": "0921dc7567cd811cfbb79bb1b09d13a431bb2f90fc08c81bd52d12c65ef0f1aa",
-    "code/api/model_server.py": "6278d66dd49c62ec070aa93d9ad453bfc2ba07d34c4f485de4c8350fd9d3e7d1",
+    "code/api/model_server.py": "2a3e6f209d5a26ecb3f6bf78500252a6c661c434881cd387f7cef9a4793b41b8",
     "code/api/request_schema.py": "c88b00ddd9cdf374af495262e6be4d2591c417f68a27ab40ce58f184368e52f7",
-    "code/backend/build/libs/pr-merge-backend-0.0.1-SNAPSHOT.jar": "e4febfa445914ae30b876fde70d81033be5874dbad0b671fcfba875114fcea97",
+    "code/backend/build/libs/pr-merge-backend-0.0.1-SNAPSHOT.jar": "9506ea5829512f17fe7ca2d997632b68866ff4a5bd6abc055b2ff93ed6e817cc",
     "code/backend/src/main/java/com/aix/prmerge/PrMergeBackendApplication.java": "28eaa08a88a8ab36b184cfebfea0f400e409fcd5862e9641566c727b47d13962",
     "code/backend/src/main/java/com/aix/prmerge/cache/PredictionCache.java": "013cee14c0c7ef7bf2a6604d5d91f66848fd52aa5570ff33506cdee1265175d5",
     "code/backend/src/main/java/com/aix/prmerge/cache/RedisPredictionCache.java": "d66fc0541a7e6da0b038cb742cd162f5285e6b1b205d22e817b398ca6a2a4f4c",
     "code/backend/src/main/java/com/aix/prmerge/health/HealthController.java": "cc93f8122782eea28b0514ac7607a8fb3a0e090d1c99e50aa7629caa3ce23dde",
-    "code/backend/src/main/java/com/aix/prmerge/persistence/PredictionStore.java": "66b2f39e71680f5ac44c2ff3edbb74999cd9d24b8ed47ffa43b127f758b82a23",
+    "code/backend/src/main/java/com/aix/prmerge/health/ReadinessController.java": "f45587115c302583ef04f84a85047c090120018100c67ded1410d4e422fb045b",
+    "code/backend/src/main/java/com/aix/prmerge/resilience/TrafficFilter.java": "8a9da97bfa0cc0dbeda6d23e7a8572f75a5eb4b71362d8fdb74bab1fec8c5def",
+    "code/backend/src/main/java/com/aix/prmerge/resilience/RequestAdmission.java": "0f38308121cf822469a5cd76c6e52e8199aec6c686a8bedd7e12fe1cae47358d",
+    "code/backend/src/main/java/com/aix/prmerge/resilience/ModelCircuitBreaker.java": "1fb48e5482556fb11cb9952195da4740571b6e1738df3f2be85b9b6cd9311d06",
+    "code/backend/src/main/java/com/aix/prmerge/resilience/RequestBudget.java": "06df54e783e9c2760872dc346b6afedb4332b9eacc39eaf32c2cd2d1b2c5a8b0",
+    "code/backend/src/main/java/com/aix/prmerge/persistence/PredictionStore.java": "a292bdefeeada76ef2e84866a32ce55d2511d4e89fe3b85298c3169a112fd70d",
     "code/backend/src/main/java/com/aix/prmerge/model/ModelVersionChangedException.java": "e2f1fce0f5358f990131dcc0288143a4f44d74b85b78df3da4a31fa2f52101f4",
-    "code/backend/src/main/java/com/aix/prmerge/model/InferenceClient.java": "e07831861282be26d2bbcb3fe8e8f7aeca9598fb55649b980ba7be342f749f33",
+    "code/backend/src/main/java/com/aix/prmerge/model/InferenceClient.java": "300b3c2458deb529accafd60d2899d0f9f28d8f8d0daba2bb4f5a6a15abf7b4c",
     "code/backend/src/main/java/com/aix/prmerge/model/ModelPrediction.java": "ed95423c691e8b972ceaded1bdeda14702cdfdcc67ea4eba40415ce7b28796d6",
     "code/backend/src/main/java/com/aix/prmerge/model/PreparedPrediction.java": "5f55f522cb4a8e526903a82d29694184231e83799792a47a2e9b2e8146a83749",
     "code/backend/src/main/java/com/aix/prmerge/api/ApiException.java": "9f9cf0258a07df64f14fcf47403e497d4048ed349d712900b9455686da472e65",
     "code/backend/src/main/java/com/aix/prmerge/api/ApiErrorResponse.java": "9d984b7b880251db1742ea8f53fc89fa24cf601b40c241065ee88c0ff4b6c0c0",
-    "code/backend/src/main/java/com/aix/prmerge/api/PredictionController.java": "f093598102657026af4796737f2ef077eb8ddbd1d7e4473e9cc576c359118d74",
-    "code/backend/src/main/java/com/aix/prmerge/api/ApiExceptionHandler.java": "1513eb9142040c02a9ef42624227a58fc9a059586b614a000f5007a996d8e5ed",
-    "code/backend/src/main/java/com/aix/prmerge/api/PredictionResponse.java": "7e12f04d0491d288349a1f5cde530db1eb700cecce1667d7adae54d802a12b71",
+    "code/backend/src/main/java/com/aix/prmerge/api/PredictionController.java": "62058f1f9177b5902120929c1ca2273e7f0e4dd9f641b35ed954eeefabff5f1d",
+    "code/backend/src/main/java/com/aix/prmerge/api/ApiExceptionHandler.java": "6f468ed46b9bd03d6f436203ceb7a0c626737e2510461af794d95a65ff4033d9",
+    "code/backend/src/main/java/com/aix/prmerge/api/PredictionResponse.java": "85fda4d165f20101539e2cd295c393e6ea1d69b771ebf9692834038ffb9395fd",
     "code/backend/src/main/java/com/aix/prmerge/api/PredictionHistoryController.java": "69ab1984af90ad3b8166d2acdba2661c4763811694b578aea8c1503dd2fb12ef",
     "code/backend/src/main/java/com/aix/prmerge/api/ValidatedRequest.java": "f14c9d2e97a582c8bd4e2b4cd36c72cef7d5b6b204a32147531dd7423fa0d613",
     "code/backend/src/main/java/com/aix/prmerge/api/RequestValidator.java": "a28665baa2af7c8ae549d7453bbd276f23f3250c9ebead9aad906ee0fda938cc",
     "code/backend/src/main/java/com/aix/prmerge/api/ApiExamples.java": "f97e5b3d1811b3e9c40a01850262050b4e2430196ab6ceeded53b6026d30657a",
     "code/backend/src/main/java/com/aix/prmerge/api/ApiDocumentation.java": "c95ba5ebfe4df309c564a8b8b13ad32ec5fbd4de5b8775373b4cc0536e1753af",
+    "code/backend/src/main/java/com/aix/prmerge/service/IdempotencyCoordinator.java": "388ec33f83e49232b514c9ffc39d48d21a593d27434de11eb2631ef1b47a44e5",
     "code/backend/src/main/java/com/aix/prmerge/service/PredictionOutcome.java": "4e6c09434e4203c83005eefaee3721e9d3455468a63c1ab59964e71ed4128fc5",
-    "code/backend/src/main/java/com/aix/prmerge/service/PredictionService.java": "438121f543e2674b06da5f2bd17d08d61f4633bb995241d9fa524d1c08bfa12f",
-    "code/backend/src/main/resources/schema.sql": "fd2aa251384a16f5238b3cf3c845bcc0a5c1422f283b0561f965cbddc332bdfd",
-    "code/backend/src/main/resources/application.yaml": "168c004938001e1e6dfc783edaa1d35a6de08e8d054aad6070faacbcdbc19e2c",
+    "code/backend/src/main/java/com/aix/prmerge/service/PredictionService.java": "1b7099d402b96ce1db25bf275ea77185709cbcbe0eb83764292d595a7749d893",
+    "code/backend/src/main/resources/schema.sql": "012c42785c7977c20a3e6687c8a3f0270fb1ea95155d9593164af45f1ea7411f",
+    "code/backend/src/main/resources/application.yaml": "94b1480f2a5bdc66ee8a039552533d26247cade0eb0eb95321a447520f384709",
     "code/backend/src/test/java/com/aix/prmerge/PrMergeBackendApplicationTests.java": "797974b7c382ebce33da3f4f2fd2ced755bf5575e0ee56e7f3f6cef4ee43871d",
     "code/backend/src/test/java/com/aix/prmerge/cache/RedisPredictionCacheTests.java": "8dad2a1f1372ec1cfc065da1624cc5043b41e20cbe0fd1deb89b338fac5d12b9",
+    "code/backend/src/test/java/com/aix/prmerge/resilience/RequestBudgetTests.java": "efbebccbf07f39659aa766f6d093460ae9dcdc952c7a1849ddd1feac9a206c05",
+    "code/backend/src/test/java/com/aix/prmerge/resilience/ModelCircuitBreakerTests.java": "0ba08a4a3bf6ed924c72da2dacca822679f37bb7810824b5a71a4794621087e6",
+    "code/backend/src/test/java/com/aix/prmerge/resilience/TrafficFilterTests.java": "cd3d110074cab47a7da3af7a151da1f10a71e2950e7f1cfbadb5b971be72b00d",
     "code/backend/src/test/java/com/aix/prmerge/persistence/PredictionStoreTests.java": "c12981077af1bb7cbb82495e134ee13ead6b77f51800eb8710d047009c6a0168",
-    "code/backend/src/test/java/com/aix/prmerge/model/InferenceClientTests.java": "496ba833b0062ff9c0f672b857aad7e12dbcb5be63003adbb35e5fecb74fd9f3",
+    "code/backend/src/test/java/com/aix/prmerge/model/InferenceClientTests.java": "708c6dfa8aa1aaf5a6219d3e0ba9dcad17c289ec1cad84a839a26419019ab9ba",
     "code/backend/src/test/java/com/aix/prmerge/api/PredictionControllerTests.java": "07754d618fc36c5c9e92ebb96f8d038739d9e973eea28dc94427bfd609253699",
     "code/backend/src/test/java/com/aix/prmerge/api/RequestValidatorTests.java": "42881de0ba45b618105bad6a47a1b4a4b843b7efe787a38c35d9457a07a1bc9d",
-    "code/backend/src/test/java/com/aix/prmerge/service/PredictionServiceTests.java": "8eafed74ee15426c27f45c5ac7c7a25ac59e15c9115448baed78c3f52a3c01cc",
+    "code/backend/src/test/java/com/aix/prmerge/service/IdempotencyCoordinatorTests.java": "0afe9f64d61061808b1606c812e5a0e21014d5a26b007c50f600e046b7e92f44",
+    "code/backend/src/test/java/com/aix/prmerge/service/PredictionServiceTests.java": "26789c6f3ac4119ab3fcb289e89d2990c2a81c1629a56d5399da0cbca2c62add",
     "code/api/prediction_store.py": "0f4c9e38783c1b004d2cbe936d63a61deb78eacf58b9717d83226aa671bd49da",
     "code/api/test_pr_features.py": "7ffd8ecbe8b37446f13893d4df8169f417c7cc0c53a66f1bf5de02af322e412c",
     "code/api/smoke_api.py": "3f552120c5e62ab016c4317aec6064820ab904611403efb9de4610ceabc7860d",
     "code/api/backend_app.py": "e1eda813b3218b0f121ec8aa18bd56aa07eb2adc24009ab791a8f7f102eb6ddc",
     "code/api/train_api_model.py": "197f359602fcdfe0645231b006effeb2a7dd5d33ba734ae6be39a5ccab6975e1",
     "code/api/server_example.py": "5b43fc68a1942cecb75b78ce937b6e76b21d5ece15d5aa8c0bae7511dba48818",
+    "tests/test_supervisor.py": "14edd784872b4961da920c9367a5cd6284e9df1ba8fe1299ff84808578b8d16c",
+    "tests/test_resilient_client.py": "415abca31c78878f6d8259b419118a84fc38cfc3011c84cf812ff6c17bcb6ecd",
     "tests/test_api.py": "578125db6b7942269573deebef7ceadbb93b35b06ed8b1568a50cb3752a508a8",
-    "tests/test_stack_verifier.py": "26d1f5d6e6ba2a01637e19c2fce1c6695eb3ca177b5b951fa7370e40ac62829c",
-    "tests/test_model_server.py": "8f75ad920cb7b1a90af3369d2835f8e3e8bb1f23152a61ddce385b1d0e1c43c3",
+    "tests/test_stack_verifier.py": "284ad1c287d21678c534f063c0a134ce1c03ee4caca6d2633434f8a6fdea48cf",
+    "tests/test_model_server.py": "991946a724ba2c6a94acac30b31af03d447b6865a5afedba303f1e2c4815147e",
     "scripts/verify_stack.py": "e42e163418bf940d6e1c3a1edf893e227b64fc6e1075e819a07168d2c1ae5b05",
-    "scripts/verify_failures.py": "80392faf864d445e6ad03c078c159aa6f779a203477b4f905bc66740d9ecc335",
+    "scripts/verify_failures.py": "17725c4a0744d1608783830fc3747b9eb2d3d5e98d6f7c1f147438846d7ba6ee",
+    "scripts/verify_traffic.py": "a48db4bfd5c32b3ffd9917bb43fc55b4f763c18fed50db31157e1431859507c0",
     "scripts/install_redis.py": "f22f17d90f6031a22f3db4470a94e822c047df6534adf5b1b36293c1698d578b",
-    "scripts/local_stack.py": "00e8a3ee4302695ccd83611c569383fab787db19e0f196f4c3e185bf87c991aa",
-    "scripts/verify_project.py": "ac7541c037cdaad88ec7686e9063f2c1b7c1821aa86c868fe1f417a3ffd41105",
-    "scripts/package_backend.py": "e765aca0aa0e6b02d326b25dedd62591c8203a494f1381392c1b2006090fc768",
+    "scripts/verify_supervisor.py": "2d8dd43f9b5b16f0213eddb8559ca2e2458461f4c72f0715fbe77b487c7bba8a",
+    "scripts/predict_resilient.py": "0c896709d8c5830dece679701b5ec143ca77472ffe15f4435b4540c4895bd6a1",
+    "scripts/local_stack.py": "807f5dfc2326dd65cb7ebdb73a7d4ceee368a153e00a065bcf89ccfaeab07c10",
+    "scripts/verify_project.py": "a7def8178f8078331180904b5f5e143a961ef2b76b1b410896e770b2d99cb640",
+    "scripts/package_backend.py": "f4fe8b1427f5f603a212443ec3a29c0b004f1a132e2b8c40b6ad47408e44238d",
+    "scripts/supervise_stack.py": "acfef4e14c572d62bbc03476971da47c5821cc4dae8e91ffb2f93f09ce4cbe90",
     "scripts/render_architecture.py": "cccf910e052d466ba9e9687c92985b7f6e6145599582bb3c9c53ab5e29e6134a",
     "verify_project.sh": "d2f8c01805a6fa253512e0feb044633f0e4c359fbc029cfe6d6f10416800dabf",
     "stop_stack.sh": "05f0ff56e0069c57e63d28b867229dd28be1a3b481dd7e5626a350f7ac0cc7d5",
@@ -233,9 +251,9 @@
   },
   "fault_injection": {
     "result": "PASS",
-    "started_at": "2026-12-04T09:16:37.777941+09:00",
+    "started_at": "2026-12-04T09:51:53.496797+09:00",
     "scope": "isolated loopback Java, actual R1 Python, owned native Redis, disposable H2; not load testing",
-    "runtime_directory": ".runtime/failure-audit-c8454544fb",
+    "runtime_directory": ".runtime/failure-audit-0747aa3fea",
     "cases": [
       {
         "name": "real_R1_baseline_and_cache",
@@ -246,17 +264,17 @@
             "cache": "MISS",
             "prior": 5,
             "key": "prmerge:v1:r1-xgb-20260331:5295cd55bcc6ba301a71404657558315378d1a53975f32696e793e67f03e266f",
-            "http_ms": 183.44
+            "http_ms": 188.344
           },
           "second": {
             "status": 200,
             "cache": "HIT",
             "prior": 5,
             "key": "prmerge:v1:r1-xgb-20260331:5295cd55bcc6ba301a71404657558315378d1a53975f32696e793e67f03e266f",
-            "http_ms": 4.704
+            "http_ms": 4.578
           }
         },
-        "seconds": 0.207
+        "seconds": 0.21
       },
       {
         "name": "request_malformed_json",
@@ -292,7 +310,7 @@
           "status": 400,
           "history_unchanged": true
         },
-        "seconds": 0.003
+        "seconds": 0.004
       },
       {
         "name": "request_repository_exceeds_DB_capacity",
@@ -301,7 +319,7 @@
           "status": 400,
           "history_unchanged": true
         },
-        "seconds": 0.005
+        "seconds": 0.004
       },
       {
         "name": "redis_corrupt_value_broken",
@@ -311,9 +329,9 @@
           "cache": "MISS",
           "prior": 5,
           "key": "prmerge:v1:r1-xgb-20260331:5295cd55bcc6ba301a71404657558315378d1a53975f32696e793e67f03e266f",
-          "http_ms": 10.112
+          "http_ms": 10.03
         },
-        "seconds": 0.035
+        "seconds": 0.033
       },
       {
         "name": "redis_corrupt_value_NaN",
@@ -323,9 +341,9 @@
           "cache": "MISS",
           "prior": 5,
           "key": "prmerge:v1:r1-xgb-20260331:5295cd55bcc6ba301a71404657558315378d1a53975f32696e793e67f03e266f",
-          "http_ms": 9.273
+          "http_ms": 9.29
         },
-        "seconds": 0.034
+        "seconds": 0.032
       },
       {
         "name": "redis_corrupt_value_Infinity",
@@ -335,9 +353,9 @@
           "cache": "MISS",
           "prior": 5,
           "key": "prmerge:v1:r1-xgb-20260331:5295cd55bcc6ba301a71404657558315378d1a53975f32696e793e67f03e266f",
-          "http_ms": 9.952
+          "http_ms": 9.2
         },
-        "seconds": 0.034
+        "seconds": 0.032
       },
       {
         "name": "redis_corrupt_value_-0.1",
@@ -347,9 +365,9 @@
           "cache": "MISS",
           "prior": 5,
           "key": "prmerge:v1:r1-xgb-20260331:5295cd55bcc6ba301a71404657558315378d1a53975f32696e793e67f03e266f",
-          "http_ms": 8.986
+          "http_ms": 9.016
         },
-        "seconds": 0.032
+        "seconds": 0.031
       },
       {
         "name": "redis_corrupt_value_1.1",
@@ -359,9 +377,9 @@
           "cache": "MISS",
           "prior": 5,
           "key": "prmerge:v1:r1-xgb-20260331:5295cd55bcc6ba301a71404657558315378d1a53975f32696e793e67f03e266f",
-          "http_ms": 9.688
+          "http_ms": 9.259
         },
-        "seconds": 0.033
+        "seconds": 0.032
       },
       {
         "name": "redis_wrong_type_and_recovery",
@@ -371,9 +389,9 @@
           "cache": "BYPASS",
           "prior": 5,
           "key": "prmerge:v1:r1-xgb-20260331:5295cd55bcc6ba301a71404657558315378d1a53975f32696e793e67f03e266f",
-          "http_ms": 9.643
+          "http_ms": 9.332
         },
-        "seconds": 2.223
+        "seconds": 2.215
       },
       {
         "name": "redis_write_rejected_and_recovery",
@@ -384,17 +402,17 @@
             "cache": "MISS",
             "prior": 5,
             "key": "prmerge:v1:r1-xgb-20260331:5295cd55bcc6ba301a71404657558315378d1a53975f32696e793e67f03e266f",
-            "http_ms": 10.613
+            "http_ms": 11.268
           },
           "next": {
             "status": 200,
             "cache": "BYPASS",
             "prior": 5,
             "key": "prmerge:v1:r1-xgb-20260331:5295cd55bcc6ba301a71404657558315378d1a53975f32696e793e67f03e266f",
-            "http_ms": 7.652
+            "http_ms": 8.173
           }
         },
-        "seconds": 2.248
+        "seconds": 2.241
       },
       {
         "name": "redis_unresponsive_and_recovery",
@@ -404,9 +422,9 @@
           "cache": "BYPASS",
           "prior": 5,
           "key": "prmerge:v1:r1-xgb-20260331:5295cd55bcc6ba301a71404657558315378d1a53975f32696e793e67f03e266f",
-          "http_ms": 118.89
+          "http_ms": 126.171
         },
-        "seconds": 2.311
+        "seconds": 2.33
       },
       {
         "name": "model_internal_500_and_recovery",
@@ -419,12 +437,12 @@
               "message": "모델 서버가 예측을 완료하지 못했습니다"
             }
           },
-          "http_ms": 3.367,
+          "http_ms": 3.671,
           "model_calls": {
             "/internal/prepare": 1
           }
         },
-        "seconds": 0.031
+        "seconds": 0.034
       },
       {
         "name": "model_invalid_400_and_recovery",
@@ -437,12 +455,12 @@
               "message": "모델 서버 응답 형식이 올바르지 않습니다"
             }
           },
-          "http_ms": 2.247,
+          "http_ms": 2.387,
           "model_calls": {
             "/internal/prepare": 1
           }
         },
-        "seconds": 0.027
+        "seconds": 0.028
       },
       {
         "name": "model_wrong_error_code_and_recovery",
@@ -455,7 +473,7 @@
               "message": "모델 서버 응답 형식이 올바르지 않습니다"
             }
           },
-          "http_ms": 2.109,
+          "http_ms": 2.295,
           "model_calls": {
             "/internal/prepare": 1
           }
@@ -473,7 +491,7 @@
               "message": "모델 서버 응답 형식이 올바르지 않습니다"
             }
           },
-          "http_ms": 2.033,
+          "http_ms": 2.148,
           "model_calls": {
             "/internal/prepare": 1
           }
@@ -491,12 +509,12 @@
               "message": "모델 서버 응답 형식이 올바르지 않습니다"
             }
           },
-          "http_ms": 2.004,
+          "http_ms": 2.048,
           "model_calls": {
             "/internal/prepare": 1
           }
         },
-        "seconds": 0.025
+        "seconds": 0.026
       },
       {
         "name": "model_disconnect_and_recovery",
@@ -509,12 +527,12 @@
               "message": "모델 서버에 연결할 수 없거나 응답 시간이 초과되었습니다"
             }
           },
-          "http_ms": 2.098,
+          "http_ms": 2.217,
           "model_calls": {
             "/internal/prepare": 1
           }
         },
-        "seconds": 0.024
+        "seconds": 0.025
       },
       {
         "name": "model_headers_timeout_and_recovery",
@@ -527,12 +545,12 @@
               "message": "모델 서버에 연결할 수 없거나 응답 시간이 초과되었습니다"
             }
           },
-          "http_ms": 706.477,
+          "http_ms": 706.187,
           "model_calls": {
             "/internal/prepare": 1
           }
         },
-        "seconds": 0.748
+        "seconds": 0.746
       },
       {
         "name": "model_body_timeout_and_recovery",
@@ -545,12 +563,12 @@
               "message": "모델 서버에 연결할 수 없거나 응답 시간이 초과되었습니다"
             }
           },
-          "http_ms": 710.841,
+          "http_ms": 711.02,
           "model_calls": {
             "/internal/prepare": 1
           }
         },
-        "seconds": 0.756
+        "seconds": 0.758
       },
       {
         "name": "model_wrong_feature_name_and_recovery",
@@ -563,12 +581,12 @@
               "message": "모델 서버 응답 형식이 올바르지 않습니다"
             }
           },
-          "http_ms": 4.095,
+          "http_ms": 3.784,
           "model_calls": {
             "/internal/prepare": 1
           }
         },
-        "seconds": 0.035
+        "seconds": 0.037
       },
       {
         "name": "model_wrong_feature_type_and_recovery",
@@ -581,12 +599,12 @@
               "message": "모델 서버 응답 형식이 올바르지 않습니다"
             }
           },
-          "http_ms": 2.874,
+          "http_ms": 3.029,
           "model_calls": {
             "/internal/prepare": 1
           }
         },
-        "seconds": 0.027
+        "seconds": 0.029
       },
       {
         "name": "model_oversized_response_and_recovery",
@@ -599,12 +617,12 @@
               "message": "모델 서버에 연결할 수 없거나 응답 시간이 초과되었습니다"
             }
           },
-          "http_ms": 5.715,
+          "http_ms": 3.878,
           "model_calls": {
             "/internal/prepare": 1
           }
         },
-        "seconds": 0.029
+        "seconds": 0.026
       },
       {
         "name": "model_wrong_version_and_recovery",
@@ -617,13 +635,13 @@
               "message": "모델 서버 응답 형식이 올바르지 않습니다"
             }
           },
-          "http_ms": 7.265,
+          "http_ms": 6.515,
           "model_calls": {
             "/internal/prepare": 1,
             "/internal/infer": 1
           }
         },
-        "seconds": 0.03
+        "seconds": 0.028
       },
       {
         "name": "model_nan_probability_and_recovery",
@@ -636,13 +654,13 @@
               "message": "모델 서버 응답 형식이 올바르지 않습니다"
             }
           },
-          "http_ms": 6.962,
+          "http_ms": 6.879,
           "model_calls": {
             "/internal/prepare": 1,
             "/internal/infer": 1
           }
         },
-        "seconds": 0.03
+        "seconds": 0.028
       },
       {
         "name": "model_version_always_and_recovery",
@@ -655,7 +673,7 @@
               "message": "모델 버전이 변경되었습니다. 다시 요청하세요"
             }
           },
-          "http_ms": 5.797,
+          "http_ms": 5.877,
           "model_calls": {
             "/internal/prepare": 2,
             "/internal/infer": 2
@@ -671,13 +689,13 @@
           "cache": "MISS",
           "prior": 5,
           "key": "prmerge:v1:r1-xgb-20260331:5295cd55bcc6ba301a71404657558315378d1a53975f32696e793e67f03e266f",
-          "http_ms": 9.558,
+          "http_ms": 9.02,
           "model_calls": {
             "/internal/prepare": 2,
             "/internal/infer": 2
           }
         },
-        "seconds": 0.02
+        "seconds": 0.019
       },
       {
         "name": "model_prepare_outage_with_warm_cache",
@@ -690,7 +708,7 @@
               "message": "모델 서버가 예측을 완료하지 못했습니다"
             }
           },
-          "http_ms": 1.614
+          "http_ms": 1.591
         },
         "seconds": 0.013
       },
@@ -705,9 +723,9 @@
               "message": "모델 서버가 예측을 완료하지 못했습니다"
             }
           },
-          "http_ms": 109.614
+          "http_ms": 108.124
         },
-        "seconds": 2.301
+        "seconds": 2.329
       },
       {
         "name": "faults_db-write_atomic_rollback",
@@ -715,7 +733,7 @@
         "evidence": {
           "status": 500
         },
-        "seconds": 0.016
+        "seconds": 0.017
       },
       {
         "name": "faults_db-observe_atomic_rollback",
@@ -730,14 +748,14 @@
         "result": "PASS",
         "evidence": {
           "timed_out": {
-            "status": 500
+            "status": 503
           },
           "recovered": {
             "status": 200,
             "prior": 2
           }
         },
-        "seconds": 0.211
+        "seconds": 0.229
       },
       {
         "name": "database_write_recovery_and_restart_persistence",
@@ -755,7 +773,7 @@
           ],
           "persisted_history_count": 41
         },
-        "seconds": 2.162
+        "seconds": 2.126
       },
       {
         "name": "database_invalid_path_fails_startup",
@@ -764,15 +782,391 @@
           "exit_code": 1,
           "fixture": "file used as parent directory"
         },
-        "seconds": 2.569
+        "seconds": 2.407
       }
     ],
     "ports": {
-      "java": 61582,
-      "model": 61583,
-      "redis": 61584
+      "java": 64443,
+      "model": 64444,
+      "redis": 64445
     },
-    "finished_at": "2026-12-04T09:16:56.591276+09:00"
+    "finished_at": "2026-12-04T09:52:12.365342+09:00"
+  },
+  "traffic_and_shutdown": {
+    "result": "PASS",
+    "started_at": "2026-12-04T09:52:12.490339+09:00",
+    "scope": "isolated native R1/Java/H2, loopback bursts and owned process termination; not production capacity",
+    "runtime_directory": ".runtime/traffic-audit-14f099ef6d",
+    "cases": [
+      {
+        "name": "baseline_and_durable_key_replay",
+        "result": "PASS",
+        "evidence": {
+          "status": 200,
+          "probability": 0.9165,
+          "request_id": "e48863db-ed05-4bc3-87d5-4fb55d556787"
+        },
+        "seconds": 0.077
+      },
+      {
+        "name": "22_request_burst_bounded_to_two_active",
+        "result": "PASS",
+        "evidence": {
+          "held_succeeded": 2,
+          "rejected": 20,
+          "overflow_status": 429,
+          "recovered": 200
+        },
+        "seconds": 0.046
+      },
+      {
+        "name": "bounded_known_and_chunked_request_bodies",
+        "result": "PASS",
+        "evidence": {
+          "content_length_status": 413,
+          "chunked_status": 413,
+          "recovered": 200
+        },
+        "seconds": 0.019
+      },
+      {
+        "name": "incomplete_body_read_timeout_releases_slot",
+        "result": "PASS",
+        "evidence": {
+          "container_rejection_status": 500,
+          "http_ms": 4026.367,
+          "recovered": 200
+        },
+        "seconds": 4.058
+      },
+      {
+        "name": "idempotency_key_payload_conflict",
+        "result": "PASS",
+        "evidence": {
+          "status": 409
+        },
+        "seconds": 0.007
+      },
+      {
+        "name": "client_timeout_then_same_key_recovers_one_result",
+        "result": "PASS",
+        "evidence": {
+          "client": "ReadTimeout",
+          "retry_status": 200,
+          "committed_logs": 1,
+          "request_id": "00ebf9c2-496b-43e9-bdc5-3b8334411665"
+        },
+        "seconds": 0.138
+      },
+      {
+        "name": "concurrent_retries_share_one_committed_prediction",
+        "result": "PASS",
+        "evidence": {
+          "clients": 6,
+          "distinct_request_ids": 1,
+          "model_calls": {
+            "/internal/prepare": 1,
+            "/internal/infer": 1
+          }
+        },
+        "seconds": 3.118
+      },
+      {
+        "name": "prepare_plus_infer_share_one_deadline_and_rollback",
+        "result": "PASS",
+        "evidence": {
+          "status": 504,
+          "budget_ms": 900,
+          "http_ms": 935.311,
+          "recovered": 200
+        },
+        "seconds": 4.883
+      },
+      {
+        "name": "prepare_dependency_circuit_and_recovery",
+        "result": "PASS",
+        "evidence": {
+          "statuses": [
+            500,
+            500,
+            500,
+            503
+          ],
+          "upstream_failure_calls": 3,
+          "recovered": 200
+        },
+        "seconds": 2.274
+      },
+      {
+        "name": "inference_dependency_circuit_and_recovery",
+        "result": "PASS",
+        "evidence": {
+          "statuses": [
+            500,
+            500,
+            500,
+            503
+          ],
+          "upstream_failure_calls": 3,
+          "recovered": 200
+        },
+        "seconds": 2.212
+      },
+      {
+        "name": "prepare_capacity_rejection_is_retryable_without_circuit_failure",
+        "result": "PASS",
+        "evidence": {
+          "statuses": [
+            503,
+            503,
+            503,
+            503
+          ],
+          "circuit_opened": false,
+          "recovered": 200
+        },
+        "seconds": 0.041
+      },
+      {
+        "name": "inference_capacity_rejection_is_retryable_without_circuit_failure",
+        "result": "PASS",
+        "evidence": {
+          "statuses": [
+            503,
+            503,
+            503,
+            503
+          ],
+          "circuit_opened": false,
+          "recovered": 200
+        },
+        "seconds": 0.033
+      },
+      {
+        "name": "SIGTERM_drains_inflight_and_refuses_new_work",
+        "result": "PASS",
+        "evidence": {
+          "in_flight_status": 200,
+          "new_work": "connection refused/closed",
+          "exit_code": 143,
+          "replay_after_restart": "93a1fcf8-7e57-4b32-a2f0-7f8fe5b9e7d1"
+        },
+        "seconds": 2.003
+      },
+      {
+        "name": "SIGKILL_before_commit_rolls_back_and_retry_is_safe",
+        "result": "PASS",
+        "evidence": {
+          "interrupted_client": "transport error",
+          "retry_status": 200,
+          "prior": 0,
+          "distinct_request_ids": 1
+        },
+        "seconds": 1.489
+      },
+      {
+        "name": "lost_response_after_commit_and_SIGKILL_replays_without_model",
+        "result": "PASS",
+        "evidence": {
+          "client": "reply lost",
+          "killed_after_commit": true,
+          "same_request_id": "ad159231-1705-481c-adc2-7ed9e31dff71",
+          "model_calls_on_replay": 0
+        },
+        "seconds": 1.908
+      }
+    ],
+    "ports": {
+      "java": 64716,
+      "model": 64717
+    },
+    "finished_at": "2026-12-04T09:52:37.947696+09:00"
+  },
+  "supervisor_recovery": {
+    "result": "PASS",
+    "started_at": "2026-12-04T09:52:38.084083+09:00",
+    "runtime_directory": ".runtime/supervisor-audit-09e9394fb461",
+    "state_directory": ".runtime/supervisor-audit-09e9394fb461/stack",
+    "scope": "private supervisor, actual Java/R1/Redis, private durable H2; no default stack/DB",
+    "cases": [
+      {
+        "name": "private_real_stack_and_keyed_baseline",
+        "result": "PASS",
+        "evidence": {
+          "supervisor_pid": 65325,
+          "children": [
+            {
+              "name": "redis",
+              "pid": 65329,
+              "birth": "Fri Dec  4 09:52:38 2026",
+              "command": [
+                "/Users/jeonsungmin/Desktop/4-2/AI_deeplearning/final_project/.runtime/redis/bin/redis-server",
+                "--bind",
+                "127.0.0.1",
+                "--protected-mode",
+                "yes",
+                "--port",
+                "64994",
+                "--save",
+                "",
+                "--appendonly",
+                "no",
+                "--maxmemory",
+                "64mb",
+                "--maxmemory-policy",
+                "allkeys-lru"
+              ],
+              "log": "/Users/jeonsungmin/Desktop/4-2/AI_deeplearning/final_project/.runtime/supervisor-audit-09e9394fb461/stack/redis.log"
+            },
+            {
+              "name": "model",
+              "pid": 65332,
+              "birth": "Fri Dec  4 09:52:38 2026",
+              "command": [
+                "/Users/jeonsungmin/Desktop/4-2/AI_deeplearning/final_project/run_python.sh",
+                "-m",
+                "uvicorn",
+                "--app-dir",
+                "/Users/jeonsungmin/Desktop/4-2/AI_deeplearning/final_project/code/api",
+                "model_server:app",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "64993",
+                "--limit-concurrency",
+                "16",
+                "--timeout-keep-alive",
+                "5",
+                "--timeout-graceful-shutdown",
+                "10"
+              ],
+              "log": "/Users/jeonsungmin/Desktop/4-2/AI_deeplearning/final_project/.runtime/supervisor-audit-09e9394fb461/stack/model.log"
+            },
+            {
+              "name": "java",
+              "pid": 65337,
+              "birth": "Fri Dec  4 09:52:39 2026",
+              "command": [
+                "/Users/jeonsungmin/Library/Java/JavaVirtualMachines/jdk-21.0.12.1+1/Contents/Home/bin/java",
+                "-jar",
+                "/Users/jeonsungmin/Desktop/4-2/AI_deeplearning/final_project/.runtime/supervisor-audit-09e9394fb461/stack/application.jar"
+              ],
+              "log": "/Users/jeonsungmin/Desktop/4-2/AI_deeplearning/final_project/.runtime/supervisor-audit-09e9394fb461/stack/java.log"
+            }
+          ],
+          "prediction": {
+            "body": {
+              "merge_probability": 0.9165,
+              "model_version": "r1-xgb-20260331",
+              "elapsed_ms": 4.303
+            },
+            "request_id": "5b8206ba-2146-4a82-a110-71ad9aaf9ab7",
+            "cache": "MISS"
+          },
+          "history_count": 1
+        },
+        "seconds": 0.189
+      },
+      {
+        "name": "java_SIGKILL_auto_restart_and_durable_replay",
+        "result": "PASS",
+        "evidence": {
+          "before": {
+            "redis": 65329,
+            "model": 65332,
+            "java": 65337
+          },
+          "after": {
+            "redis": 65380,
+            "model": 65382,
+            "java": 65388
+          },
+          "same_request_id": "5b8206ba-2146-4a82-a110-71ad9aaf9ab7",
+          "history_preserved": true
+        },
+        "seconds": 4.111
+      },
+      {
+        "name": "model_SIGKILL_auto_restart_and_fresh_inference",
+        "result": "PASS",
+        "evidence": {
+          "before": {
+            "redis": 65380,
+            "model": 65382,
+            "java": 65388
+          },
+          "after": {
+            "redis": 65437,
+            "model": 65439,
+            "java": 65446
+          },
+          "fresh_prediction": {
+            "body": {
+              "merge_probability": 0.9165,
+              "model_version": "r1-xgb-20260331",
+              "elapsed_ms": 7.314
+            },
+            "request_id": "361ae07e-5243-4b5e-a329-5eeb10d2ce00",
+            "cache": "MISS"
+          }
+        },
+        "seconds": 5.367
+      },
+      {
+        "name": "model_SIGSTOP_health_timeout_auto_restart",
+        "result": "PASS",
+        "evidence": {
+          "before": {
+            "redis": 65437,
+            "model": 65439,
+            "java": 65446
+          },
+          "after": {
+            "redis": 65556,
+            "model": 65558,
+            "java": 65569
+          },
+          "fresh_prediction": {
+            "body": {
+              "merge_probability": 0.9165,
+              "model_version": "r1-xgb-20260331",
+              "elapsed_ms": 3.346
+            },
+            "request_id": "61440f81-4c98-4cca-b37a-f3be7827ffd6",
+            "cache": "MISS"
+          },
+          "fault": "owned model alive but never answering health"
+        },
+        "seconds": 11.272
+      },
+      {
+        "name": "intentional_external_stop_is_not_undone",
+        "result": "PASS",
+        "evidence": {
+          "watcher_exit": 0,
+          "state_empty": true,
+          "no_resurrection_seconds": 1.5
+        },
+        "seconds": 2.518
+      },
+      {
+        "name": "supervisor_SIGTERM_stops_only_its_private_children",
+        "result": "PASS",
+        "evidence": {
+          "watcher_exit": 0,
+          "children_stopped": true,
+          "durable_request_id": "5b8206ba-2146-4a82-a110-71ad9aaf9ab7"
+        },
+        "seconds": 5.112
+      }
+    ],
+    "ports": {
+      "java": 64992,
+      "model": 64993,
+      "redis": 64994
+    },
+    "jar_sha256": "9506ea5829512f17fe7ca2d997632b68866ff4a5bd6abc055b2ff93ed6e817cc",
+    "finished_at": "2026-12-04T09:53:09.245767+09:00"
   },
   "scope": "Local HTTP and native Redis/H2 verification; not model-accuracy evaluation or production load testing"
 }

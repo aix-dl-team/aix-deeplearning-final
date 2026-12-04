@@ -12,6 +12,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -26,6 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 import com.aix.prmerge.api.ApiException;
+import com.aix.prmerge.resilience.RequestBudget;
 
 /** Real loopback HTTP verifies the Java/model boundary without Redis or a model. */
 class InferenceClientTests {
@@ -35,6 +37,7 @@ class InferenceClientTests {
     private final AtomicReference<byte[]> rawResponse = new AtomicReference<>();
     private final AtomicBoolean chunkedResponse = new AtomicBoolean();
     private final AtomicBoolean truncatedResponse = new AtomicBoolean();
+    private final AtomicInteger requestCount = new AtomicInteger();
     private final CountDownLatch requestReceived = new CountDownLatch(1);
     private final CountDownLatch headersSent = new CountDownLatch(1);
     private HttpServer server;
@@ -331,6 +334,144 @@ class InferenceClientTests {
     }
 
     @Test
+    void enabledCircuitRejectsTheFourthFailureWithoutCallingTheModel() {
+        InferenceClient guarded = new InferenceClient(mapper, baseUrl, 500, 2000, true, 3, 2000);
+        reply.set(new Reply(500, "private diagnostic", 0));
+        for (int index = 0; index < 3; index++) assertModelError(() -> guarded.prepare(mapper.createObjectNode()));
+
+        assertDependencyUnavailable(() -> guarded.prepare(mapper.createObjectNode()));
+
+        assertThat(requestCount.get()).isEqualTo(3);
+        assertThat(guarded.canAttempt()).isFalse();
+    }
+
+    @Test
+    void successfulPreparationDoesNotResetTheInferenceCircuit() {
+        InferenceClient guarded = new InferenceClient(mapper, baseUrl, 500, 2000, true, 3, 2000);
+        for (int index = 0; index < 3; index++) {
+            reply.set(new Reply(200, mapper.writeValueAsString(preparationResponse()), 0));
+            guarded.prepare(mapper.createObjectNode());
+            reply.set(new Reply(500, "broken inference", 0));
+            assertModelError(() -> guarded.infer(prepared()));
+        }
+        assertDependencyUnavailable(() -> guarded.infer(prepared()));
+        assertThat(requestCount.get()).isEqualTo(6);
+        assertThat(guarded.canAttempt()).isFalse();
+        // A cached prediction still needs preparation but does not need inference.
+        reply.set(new Reply(200, mapper.writeValueAsString(preparationResponse()), 0));
+        guarded.prepare(mapper.createObjectNode());
+        assertThat(requestCount.get()).isEqualTo(7);
+    }
+
+    @Test
+    void validClientErrorsAndVersionConflictsDoNotOpenTheCircuit() {
+        InferenceClient guarded = new InferenceClient(mapper, baseUrl, 500, 2000, true, 1, 2000);
+        for (int status : new int[]{400, 422}) {
+            String code = status == 400 ? "bad_request" : "invalid_pr";
+            reply.set(new Reply(status, "{\"error\":{\"code\":\"" + code + "\",\"message\":\"check input\"}}", 0));
+            assertThatThrownBy(() -> guarded.prepare(mapper.createObjectNode()))
+                    .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(status));
+        }
+        reply.set(new Reply(409, "{\"error\":{\"code\":\"model_version_mismatch\"}}", 0));
+        assertThatThrownBy(() -> guarded.infer(prepared())).isInstanceOf(ModelVersionChangedException.class);
+        assertThat(guarded.canAttempt()).isTrue();
+        reply.set(new Reply(200, mapper.writeValueAsString(preparationResponse()), 0));
+        guarded.prepare(mapper.createObjectNode());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"json", "features", "error_envelope"})
+    void malformedUpstreamResponsesCountAsCircuitFailures(String failure) {
+        InferenceClient guarded = new InferenceClient(mapper, baseUrl, 500, 2000, true, 1, 2000);
+        ObjectNode malformed = preparationResponse();
+        ((ObjectNode) malformed.get("features")).put("stars", true);
+        reply.set(switch (failure) {
+            case "json" -> new Reply(200, "{", 0);
+            case "features" -> new Reply(200, mapper.writeValueAsString(malformed), 0);
+            case "error_envelope" -> new Reply(400, "{\"detail\":\"wrong envelope\"}", 0);
+            default -> throw new AssertionError(failure);
+        });
+
+        assertModelError(() -> guarded.prepare(mapper.createObjectNode()));
+        assertDependencyUnavailable(() -> guarded.prepare(mapper.createObjectNode()));
+        assertThat(requestCount.get()).isEqualTo(1);
+    }
+
+    @Test
+    void transportFailureOpensTheEnabledCircuit() {
+        InferenceClient guarded = new InferenceClient(mapper, baseUrl, 500, 2000, true, 1, 2000);
+        server.stop(0);
+        server = null;
+
+        assertModelError(() -> guarded.prepare(mapper.createObjectNode()));
+        assertDependencyUnavailable(() -> guarded.prepare(mapper.createObjectNode()));
+    }
+
+    @Test
+    void aHealthyRecoveryProbeAllowsLaterCallsAgain() throws InterruptedException {
+        InferenceClient guarded = new InferenceClient(mapper, baseUrl, 500, 2000, true, 1, 100);
+        reply.set(new Reply(500, "temporary failure", 0));
+        assertModelError(() -> guarded.prepare(mapper.createObjectNode()));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (!guarded.canAttempt() && System.nanoTime() < deadline) Thread.sleep(5);
+        assertThat(guarded.canAttempt()).isTrue();
+        reply.set(new Reply(200, mapper.writeValueAsString(preparationResponse()), 0));
+
+        guarded.prepare(mapper.createObjectNode());
+        guarded.prepare(mapper.createObjectNode());
+
+        assertThat(requestCount.get()).isEqualTo(3);
+        assertThat(guarded.canAttempt()).isTrue();
+    }
+
+    @Test
+    void prepareAndInferShareTheOuterRequestBudget() {
+        try (var ignored = RequestBudget.open(1000)) {
+            reply.set(new Reply(200, mapper.writeValueAsString(preparationResponse()), 150));
+            PreparedPrediction prepared = client.prepare(mapper.createObjectNode());
+            reply.set(new Reply(200, "{\"model_version\":\"r1-test\",\"merge_probability\":0.5,\"inference_elapsed_ms\":1}", 2000));
+            long start = System.nanoTime();
+
+            assertRequestTimeout(() -> client.infer(prepared));
+
+            assertThat(received.get().path()).isEqualTo("/internal/infer");
+            assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(1800);
+        }
+        reply.set(new Reply(200, mapper.writeValueAsString(preparationResponse()), 0));
+        assertThat(client.prepare(mapper.createObjectNode()).modelVersion()).isEqualTo("r1-test");
+    }
+
+    @Test
+    void budgetCancellationDoesNotBlameTheDependencyOrPoisonItsCircuit() {
+        InferenceClient guarded = new InferenceClient(mapper, baseUrl, 500, 2000, true, 1, 2000);
+        reply.set(new Reply(200, mapper.writeValueAsString(preparationResponse()), 500));
+        try (var ignored = RequestBudget.open(100)) {
+            assertRequestTimeout(() -> guarded.prepare(mapper.createObjectNode()));
+        }
+        assertThat(guarded.canAttempt()).isTrue();
+        reply.set(new Reply(200, mapper.writeValueAsString(preparationResponse()), 0));
+        guarded.prepare(mapper.createObjectNode());
+    }
+
+    @Test
+    void anExpiredBudgetRejectsBeforeSendingAnyModelRequest() throws InterruptedException {
+        try (var ignored = RequestBudget.open(1)) {
+            Thread.sleep(10);
+            assertRequestTimeout(() -> client.prepare(mapper.createObjectNode()));
+        }
+        assertThat(requestCount.get()).isZero();
+    }
+
+    @Test
+    void aShorterPerCallTimeoutRetainsTheExisting500Contract() {
+        InferenceClient impatient = new InferenceClient(mapper, baseUrl, 500, 100);
+        reply.set(new Reply(200, mapper.writeValueAsString(preparationResponse()), 500));
+        try (var ignored = RequestBudget.open(5000)) {
+            assertModelError(() -> impatient.prepare(mapper.createObjectNode()));
+        }
+    }
+
+    @Test
     void interruptedRequestStopsWaitingAndPreservesItsThreadInterruptFlag() throws InterruptedException {
         reply.set(new Reply(200, mapper.writeValueAsString(preparationResponse()), 1000));
         AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -359,6 +500,23 @@ class InferenceClientTests {
         }
     }
 
+    @Test
+    void healthyModelCapacityRejectionStays503WithoutOpeningItsCircuit() {
+        InferenceClient guarded = new InferenceClient(mapper, baseUrl, 500, 2000, true, 1, 2000);
+        reply.set(new Reply(503, "{\"error\":{\"code\":\"model_busy\",\"message\":\"busy\"}}", 0));
+        for (int attempt = 0; attempt < 4; attempt++) {
+            assertThatThrownBy(() -> guarded.prepare(mapper.createObjectNode()))
+                    .isInstanceOfSatisfying(ApiException.class, error -> {
+                        assertThat(error.status()).isEqualTo(503);
+                        assertThat(error.code()).isEqualTo("model_busy");
+                    });
+            assertThat(guarded.canAttempt()).isTrue();
+        }
+        assertThat(requestCount.get()).isEqualTo(4);
+        reply.set(new Reply(200, mapper.writeValueAsString(preparationResponse()), 0));
+        guarded.prepare(mapper.createObjectNode());
+    }
+
     private void assertRequest(String path, JsonNode expectedBody) {
         Received request = received.get();
         assertThat(request.method()).isEqualTo("POST");
@@ -372,6 +530,20 @@ class InferenceClientTests {
             assertThat(error.status()).isEqualTo(500);
             assertThat(error.code()).isEqualTo("model_error");
             assertThat(error.getMessage()).isNotBlank();
+        });
+    }
+
+    private void assertDependencyUnavailable(Runnable action) {
+        assertThatThrownBy(action::run).isInstanceOfSatisfying(ApiException.class, error -> {
+            assertThat(error.status()).isEqualTo(503);
+            assertThat(error.code()).isEqualTo("dependency_unavailable");
+        });
+    }
+
+    private void assertRequestTimeout(Runnable action) {
+        assertThatThrownBy(action::run).isInstanceOfSatisfying(ApiException.class, error -> {
+            assertThat(error.status()).isEqualTo(504);
+            assertThat(error.code()).isEqualTo("request_timeout");
         });
     }
 
@@ -412,6 +584,7 @@ class InferenceClientTests {
 
     private void respond(HttpExchange exchange) throws IOException {
         try (exchange) {
+            requestCount.incrementAndGet();
             received.set(new Received(exchange.getRequestMethod(), exchange.getRequestURI().getPath(),
                     exchange.getRequestHeaders().getFirst("Content-Type"),
                     new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));

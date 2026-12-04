@@ -12,7 +12,7 @@ public record PredictionResponse(
         @Schema(description = "이번 예측에 사용한 모델 버전", example = "r1-xgb-20260331")
         String modelVersion,
         @JsonProperty("elapsed_ms")
-        @Schema(description = "이번 Python 피처 준비 시간과 모델 추론 시간의 합(ms). HIT에서는 추론 시간이 0이며 HTTP·Redis·DB 시간은 제외한다",
+        @Schema(description = "새 예측의 Python 피처 준비 시간과 모델 추론 시간의 합(ms). Redis HIT에서는 추론 시간이 0이며 HTTP·Redis·DB 시간은 제외한다. Idempotency-Key 재전송은 최초 성공 응답의 값을 유지한다",
                 minimum = "0", example = "2.125")
         double elapsedMs) {
 }

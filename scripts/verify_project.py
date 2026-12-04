@@ -187,6 +187,12 @@ def main():
             run("fault_injection", [PYTHON, "scripts/verify_failures.py"])
             report["fault_injection"] = json.loads((ARTIFACTS / "failure_verification.json").read_text())
             require(report["fault_injection"]["result"] == "PASS", "isolated fault injection failed")
+            for label, script, filename in (
+                    ("traffic_and_shutdown", "verify_traffic.py", "traffic_verification.json"),
+                    ("supervisor_recovery", "verify_supervisor.py", "supervisor_verification.json")):
+                run(label, [PYTHON, "scripts/" + script])
+                report[label] = json.loads((ARTIFACTS / filename).read_text())
+                require(report[label]["result"] == "PASS", label + " failed")
             touched = True
             run("start_ttl2", [ROOT / "run_stack.sh", "--skip-build", "--ttl", "2"])
             run("cache_and_failures", [PYTHON, "scripts/verify_stack.py", "--ttl-test", "--failure-checks"])

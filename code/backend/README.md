@@ -2,7 +2,7 @@
 
 Spring Boot가 PR 요청을 검증하고, Python 모델 API로 피처를 준비한 뒤 Redis에서 같은 모델·피처의 예측값을 조회한다. 캐시가 없으면 R1 추론을 실행한다. 모든 성공 요청의 원문·17개 피처·결과·버전·시간은 Spring이 H2 DB에 저장한다.
 
-최종 결과는 [검증 요약](docs/verification-summary.json), 팀 전달과 짧은 데모는 [HANDOFF](docs/HANDOFF.md)에 있다.
+최종 결과는 [검증 요약](docs/verification-summary.json), 팀 전달과 짧은 데모는 [HANDOFF](docs/HANDOFF.md)에 있다. 트래픽 제한·재시도·종료와 복구는 [장애 대응 가이드](docs/TRAFFIC_RESILIENCE.md)를 참고한다.
 
 ## 먼저 실행하기
 
@@ -17,7 +17,7 @@ Spring Boot가 PR 요청을 검증하고, Python 모델 API로 피처를 준비�
 | 대상 | 주소 |
 | --- | --- |
 | Java API / Swagger | `http://127.0.0.1:8080/docs` |
-| Java HTTP 확인 | `http://127.0.0.1:8080/health` |
+| Java 생존 확인 / 요청 준비 확인 | `http://127.0.0.1:8080/health` / `http://127.0.0.1:8080/ready` |
 | Python 내부 모델 API | `http://127.0.0.1:8001/docs` |
 | Redis | `127.0.0.1:6380` |
 
@@ -120,10 +120,14 @@ IntelliJ에서 Java만 직접 실행하려면 먼저 스크립트로 띄운 스�
 | `SERVER_ADDRESS` | `127.0.0.1` |
 | `MODEL_BASE_URL` | `http://127.0.0.1:8001` |
 | `MODEL_TIMEOUT_MS` | 모델 HTTP 호출별 제한 `3000`ms |
-| `DB_URL` | `jdbc:h2:file:./data/prmerge;DB_CLOSE_ON_EXIT=FALSE;LOCK_TIMEOUT=15000` |
+| `DB_URL` | `jdbc:h2:file:./data/prmerge;DB_CLOSE_ON_EXIT=FALSE;LOCK_TIMEOUT=1000;WRITE_DELAY=0` |
 | `CACHE_ENABLED` | Java 직접 실행은 `false`, 스택 스크립트는 `true` |
 | `REDIS_HOST`, `REDIS_PORT` | `127.0.0.1`, `6380` |
 | `CACHE_TTL_SECONDS` | `60` |
+| `MAX_IN_FLIGHT`, `MAX_REQUEST_BYTES` | 동시 처리 `8`, 요청 본문 `1048576`바이트 |
+| `REQUEST_BUDGET_MS` | 본문 읽기부터 처리 전체 예산 `8000`ms. 단계 사이·commit 전 검사 |
+| `MODEL_MAX_IN_FLIGHT`, `MODEL_MAX_REQUEST_BYTES` | Python 동시 계산 `8`, 본문 `1048576`바이트 |
+| `MODEL_BODY_READ_TIMEOUT_MS`, `MODEL_TASK_STALL_MS` | Python 전체 본문 수신 `2000`ms, 실행 중 계산 정체 판정 `30000`ms |
 
 ## API와 저장 결과
 
@@ -140,7 +144,9 @@ IntelliJ에서 Java만 직접 실행하려면 먼저 스크립트로 띄운 스�
 | `X-Cache` | `HIT`, `MISS`, `BYPASS` |
 | `X-Processing-Time-Ms` | Spring 서비스 처리 시작부터 DB commit 이후까지의 시간 |
 
-`elapsed_ms`에는 HTTP·Redis 대기·Java DB 저장 시간을 포함하지 않는다. 클라이언트가 관측하는 전체 HTTP 시간도 별도로 측정해야 한다. 과거 요청의 `elapsed_ms`를 캐시에서 가져와 재사용하지 않는다.
+`Idempotency-Key`는 선택 헤더다. 같은 키·같은 JSON을 재전송하면 이전 응답 본문과 `X-Request-ID`를 재사용하며 이력을 추가하지 않는다. 다른 JSON이면 409다. 키를 생략하면 매 요청마다 새 이력을 만든다. 키는 DB에 보존되고 자동 만료되지 않는다.
+
+`elapsed_ms`에는 HTTP·Redis 대기·Java DB 저장 시간을 포함하지 않는다. 클라이언트가 관측하는 전체 HTTP 시간도 별도로 측정해야 한다. Redis 캐시에는 과거 `elapsed_ms`를 저장하지 않는다. 요청 키로 완료 결과를 재전송할 때는 원래 `elapsed_ms`도 함께 반환한다.
 
 예측 기록 확인(`요청ID`를 응답 헤더의 실제 `X-Request-ID` 값으로 바꾼다):
 
@@ -154,6 +160,11 @@ curl 'http://127.0.0.1:8080/predictions?limit=20'
 | 상태 | 오류 코드 | 예 |
 | --- | --- | --- |
 | 400 | `bad_request` | 잘못된 JSON, 필수값 누락, 문자열 줄 수, 음수·정수 범위 초과 |
+| 409 | `idempotency_conflict` | 같은 요청 키를 다른 JSON에 재사용 |
+| 413 | `payload_too_large` | 본문이 1MiB 초과 |
+| 429 | `too_many_requests` | Java 동시 처리 한도 초과 |
+| 503 | `storage_unavailable`, `dependency_unavailable`, `model_busy`, `shutting_down` | DB 일시 장애, 모델 회로 열림, 종료 중 |
+| 504 | `request_timeout` | 전체 처리 예산 초과 |
 | 422 | `invalid_pr` | 미지원 에이전트, 파일 변경 행이 없음 |
 | 500 | `model_error` | 모델 연결 실패·시간 초과, 모델 응답·추론 오류 또는 DB 저장 등 백엔드 실패 |
 | 404 | `not_found` | 저장된 요청 ID나 경로가 없음 |
@@ -184,7 +195,7 @@ Redis 연결·명령 timeout은 각각 100ms다. 장애를 감지하면 모델 �
 
 이 수는 전체 GitHub·학습 데이터셋의 실제 과거 PR 수가 아닌 **서버가 관측한 이력의 근사치**다. DB에 `prior_source`와 `prior_basis`를 기록한다.
 
-H2 파일은 `code/backend/data/prmerge.mv.db`에 생성돼 스택 재시작 후에도 유지된다. Python 내부 모델 서버는 DB를 갖지 않는다. 기존 Python+SQLite 초안의 DB와도 별개다. 동일 저장소 요청의 이력 계산과 저장은 DB transaction/행 잠금으로 묶는다. H2 기본 잠금 대기는 15초이며 모델·캐시 대기 중에도 잠금이 유지된다. 같은 저장소에 대기열이 길어지면 시간 초과가 가능하므로 고부하 서비스의 최종 구조로 일반화하지 않는다.
+H2 파일은 `code/backend/data/prmerge.mv.db`에 생성돼 스택 재시작 후에도 유지된다. Python 내부 모델 서버는 DB를 갖지 않는다. 기존 Python+SQLite 초안의 DB와도 별개다. 동일 저장소 요청의 이력 계산과 저장은 DB transaction/행 잠금으로 묶는다. H2 기본 잠금 대기는 1초이며 요청 잔여 예산이 더 짧으면 그 값으로 제한한다. `WRITE_DELAY=0`으로 로그 쓰기 지연을 없앤다. 모델·캐시 대기 중에도 잠금이 유지된다. 같은 저장소에 대기열이 길어지면 시간 초과가 가능하므로 고부하 서비스의 최종 구조로 일반화하지 않는다.
 
 ## 직접 확인할 실습
 
@@ -227,9 +238,9 @@ cd code/backend
 ./verify_project.sh
 ```
 
-현재 전체 검증은 프로젝트의 네이티브 Redis와 기본 포트 `8080`·`8001`·`6380`을 사용한다. Java/Python 테스트, 실제 모델 통신, TTL·장애·복구, 캐시 비활성화, H2 재시작 보존 및 별도 프로세스·임시 DB에서의 장애 주입을 확인하고 `code/backend/artifacts/project_verification.json`에 결과를 저장한다. 기본 스택의 합성 검증 요청은 H2에 남으며 마지막에는 TTL 60초의 기본 스택을 실행해 둔다. `./verify_project.sh --skip-tests`는 기존 JAR·테스트 결과를 사용하므로 소스 변경 뒤 최종 검증에는 전체 명령을 사용한다.
+현재 전체 검증은 프로젝트의 네이티브 Redis와 기본 포트 `8080`·`8001`·`6380`을 사용한다. Java/Python 테스트, 실제 모델 통신, TTL·장애·복구, 캐시 비활성화, H2 재시작 보존 및 별도 프로세스·임시 DB에서의 장애 주입을 확인하고 `code/backend/artifacts/project_verification.json`에 결과를 저장한다. 기본 스택의 합성 검증 요청은 H2에 남으며 마지막에는 TTL 60초의 기본 스택을 실행해 둔다. `./verify_project.sh --skip-tests`는 기존 JAR·테스트 결과를 사용하므로 소스 변경 뒤 최종 검증에는 전체 명령을 사용한다. `DB_URL`에 별도 H2 경로를 지정하면 합성 요청을 기존 DB와 분리할 수 있으며, 검증 후에는 해당 환경 변수를 해제하고 원래 스택을 다시 시작한다.
 
-장애 주입만 실행하려면 JAR 빌드 후 `./run_python.sh scripts/verify_failures.py`를 사용한다. 이 단계는 기본 스택과 별개인 루프백 포트·자식 프로세스·임시 H2만 사용한다. [장애 시나리오와 복구 기준](docs/FAILURE_TESTS.md)에 캐시 손상·쓰기 거부·무응답, 모델 계약 위반·timeout, DB 저장 실패·잠금·복구를 정리했다.
+장애 주입만 실행하려면 JAR 빌드 후 `./run_python.sh scripts/verify_failures.py`를 사용한다. 이 단계는 기본 스택과 별개인 루프백 포트·자식 프로세스·임시 H2만 사용한다. 추가로 `./run_python.sh scripts/verify_traffic.py`는 폭주·응답 유실·SIGTERM/SIGKILL을, `./run_python.sh scripts/verify_supervisor.py`는 감시기의 실제 재시작을 고립 검증한다. [장애 시나리오와 복구 기준](docs/FAILURE_TESTS.md)에 캐시 손상·쓰기 거부·무응답, 모델 계약 위반·timeout, DB 저장 실패·잠금·복구를 정리했다.
 
 통합 부분만 재실행하려면 저장소 루트에서 다음을 실행한다. 장애 검증은 스크립트가 띄운 전용 Redis·모델 프로세스만 잠시 중지하고 복구한다. 성공 요청은 로컬 H2에 남는다. 이 검증기는 외부 Redis를 지원하지 않으며, 시작·종료·다른 검증 명령과 동시에 실행할 수 없다.
 

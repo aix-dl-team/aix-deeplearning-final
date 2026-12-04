@@ -3,6 +3,10 @@ package com.aix.prmerge.api;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
+import org.springframework.dao.TransientDataAccessException;
+import org.springframework.transaction.TransactionTimedOutException;
+import org.springframework.transaction.CannotCreateTransactionException;
+import java.sql.SQLTransientConnectionException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -46,8 +50,17 @@ public class ApiExceptionHandler {
         return error(500, "model_error", "예측 또는 결과 저장 중 오류가 발생했습니다");
     }
 
+    @ExceptionHandler({TransientDataAccessException.class, SQLTransientConnectionException.class,
+            TransactionTimedOutException.class, CannotCreateTransactionException.class})
+    public ResponseEntity<ApiErrorResponse> temporaryStorageFailure(Exception exception) {
+        log.warn("Temporary storage contention: {}", exception.getClass().getSimpleName());
+        return error(503, "storage_unavailable", "저장소가 사용 중이거나 일시적으로 응답하지 않습니다. 잠시 후 다시 요청하세요");
+    }
+
     private static ResponseEntity<ApiErrorResponse> error(int status, String code, String message) {
-        return ResponseEntity.status(status)
+        var builder = ResponseEntity.status(status);
+        if (status == 429 || status == 503) builder.header("Retry-After", "1");
+        return builder
                 .body(new ApiErrorResponse(new ApiErrorResponse.ErrorDetail(code, message)));
     }
 }

@@ -15,6 +15,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 STATE = ROOT / ".runtime" / "stack"
 PID_FILE = STATE / "processes.json"
+STOP_TIMEOUT_SECONDS = 20
 
 
 def process_birth(pid):
@@ -31,20 +32,25 @@ def load_state():
 
 
 def stop():
+    original = load_state()
     remaining = []
-    for item in reversed(load_state()):
+    for item in reversed(original):
         if not owned_alive(item):
             continue
         try:
             os.kill(item["pid"], signal.SIGTERM)
         except ProcessLookupError:
             continue  # identity 확인 직후 자연 종료한 경우도 정상 종료다.
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + STOP_TIMEOUT_SECONDS
         while owned_alive(item) and time.monotonic() < deadline:
             time.sleep(0.1)
         if owned_alive(item):
-            remaining.append(item)
             print(f'{item["name"]} is still stopping (PID {item["pid"]})')
+            # Java가 drain 중이면 모델/Redis를 먼저 내리지 않는다. 원래 순서를 보존해야
+            # 다음 stop도 Java → 모델 → Redis 순서로 재시도한다.
+            remaining = [candidate for candidate in original if owned_alive(candidate)]
+            print("Dependent processes were left running; retry stop after the service drains.")
+            break
         else:
             print(f'Stopped {item["name"]}')
     STATE.mkdir(parents=True, exist_ok=True)
@@ -141,7 +147,8 @@ def start(args):
             raise RuntimeError("--external-redis was selected but Redis port is not listening")
         model_process = spawn("model", [str(ROOT / "run_python.sh"), "-m", "uvicorn", "--app-dir",
               str(ROOT / "code/api"), "model_server:app", "--host", "127.0.0.1",
-              "--port", str(args.model_port)], ROOT, env, processes)
+              "--port", str(args.model_port), "--limit-concurrency", "16",
+              "--timeout-keep-alive", "5", "--timeout-graceful-shutdown", "10"], ROOT, env, processes)
         wait_http(args.model_port, process=model_process)
         env.update({"SERVER_PORT": str(args.port), "SERVER_ADDRESS": "127.0.0.1",
                     "MODEL_BASE_URL": f"http://127.0.0.1:{args.model_port}",

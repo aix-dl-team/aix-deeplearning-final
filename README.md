@@ -34,9 +34,7 @@ R1 모델로 만든 예측 API는 캐시·모델 서버·데이터베이스를 �
 ## 실행
 
 - **실험 다시 하기:** [code/README.md](code/README.md)의 순서대로 실행한다.
-- **예측 API:** 저장소 루트에서 `./run_stack.sh`로 Java(8080)·Python 모델(8001)·Redis(6380)를 실행하고 `./stop_stack.sh`로 끈다. Redis 없이 쓰려면 `./run_stack.sh --no-cache`. 환경 준비는 [code/backend/README.md](code/backend/README.md), 전체 검증은 `./verify_project.sh`.
-- 백엔드 자료: [아키텍처 그림](code/backend/docs/architecture.png) · [구현·검증 보고](code/backend/docs/BACKEND_REPORT.md) · [장애 테스트 36가지](code/backend/docs/FAILURE_TESTS.md) · [코드 리뷰 순서](code/backend/docs/CODE_REVIEW.md) · [Redis 실습](code/backend/docs/REDIS_LAB.md) · [인계·데모 순서](code/backend/docs/HANDOFF.md) · [검증 요약](code/backend/docs/verification-summary.json)
-- `code/api/backend_app.py`, [README_BACKEND.md](code/api/README_BACKEND.md), [BACKEND_REPORT.md](code/api/BACKEND_REPORT.md)는 Java 백엔드 이전의 Python+SQLite 초안 자료다(`./run_api.sh`).
+- **예측 API:** 저장소 루트에서 `./run_stack.sh`로 실행한다. 환경 준비·API 명세·운영 및 검증은 [백엔드 안내](code/backend/README.md)를 참고한다.
 
 ## 팀
 
