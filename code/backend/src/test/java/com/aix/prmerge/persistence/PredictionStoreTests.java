@@ -202,6 +202,82 @@ class PredictionStoreTests {
         assertThat(store.recent(0)).isEmpty();
     }
 
+    @Test
+    void standaloneSaveRollsBackLogWhenTheFollowingObservationInsertFails() {
+        Identity identity = new Identity("org/observation-failure", 77L, null, null);
+        String id = UUID.randomUUID().toString();
+        jdbc.execute("ALTER TABLE observed_prs ADD CONSTRAINT store_test_observation_failure CHECK (pr_number <> 77)");
+        try {
+            assertThatThrownBy(() -> store.save(entry(id, identity,
+                    new Prior(0, "history", "observed_requests"), Instant.now())))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            assertThat(store.findById(id)).isEmpty();
+            assertThat(count("prediction_log")).isZero();
+            assertThat(count("observed_prs")).isZero();
+        } finally {
+            jdbc.execute("ALTER TABLE observed_prs DROP CONSTRAINT store_test_observation_failure");
+        }
+        assertThat(predict("org/observation-failure", 78L, null, null).value()).isZero();
+    }
+
+    @Test
+    void failedRetryCannotFillAnExistingObservationsUnknownCreationTime() {
+        predict("org/time-failure", 1L, null, null);
+        Identity retry = new Identity("org/time-failure", 1L,
+                Instant.parse("2026-01-01T00:00:00Z"), null);
+
+        assertThatThrownBy(() -> store.inTransaction(retry, prior -> {
+            store.save(entry(UUID.randomUUID().toString(), retry, prior, Instant.now()));
+            throw new IllegalStateException("failed after timestamp update");
+        })).isInstanceOf(IllegalStateException.class);
+
+        assertThat(count("prediction_log")).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT created_at FROM observed_prs WHERE repo_full_name=? AND pr_number=?",
+                OffsetDateTime.class, "org/time-failure", 1L)).isNull();
+        assertThat(predict("org/time-failure", 2L, Instant.parse("2026-01-02T00:00:00Z"), null).value()).isZero();
+    }
+
+    @Test
+    void failingFirstRequestReleasesRepositoryLockWithoutCreatingPhantomPrior() throws Exception {
+        CountDownLatch firstSaved = new CountDownLatch(1);
+        CountDownLatch secondStarted = new CountDownLatch(1);
+        CountDownLatch allowFailure = new CountDownLatch(1);
+        String failedId = UUID.randomUUID().toString();
+        Identity first = new Identity("org/concurrent-failure", 1L, null, null);
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<?> failed = pool.submit(() -> assertThatThrownBy(() -> store.inTransaction(first, prior -> {
+                store.save(entry(failedId, first, prior, Instant.now()));
+                firstSaved.countDown();
+                try {
+                    assertThat(allowFailure.await(5, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+                throw new IllegalStateException("injected first request failure");
+            })).isInstanceOf(IllegalStateException.class).hasMessage("injected first request failure"));
+            try {
+                assertThat(firstSaved.await(5, TimeUnit.SECONDS)).isTrue();
+                Future<Prior> successful = pool.submit(() -> {
+                    secondStarted.countDown();
+                    return predict("org/concurrent-failure", 2L, null, null);
+                });
+                assertThat(secondStarted.await(5, TimeUnit.SECONDS)).isTrue();
+                allowFailure.countDown();
+
+                failed.get(10, TimeUnit.SECONDS);
+                assertThat(successful.get(10, TimeUnit.SECONDS).value()).isZero();
+            } finally {
+                allowFailure.countDown();
+            }
+        }
+        assertThat(store.findById(failedId)).isEmpty();
+        assertThat(count("prediction_log")).isEqualTo(1);
+        assertThat(count("observed_prs")).isEqualTo(1);
+        assertThat(predict("org/concurrent-failure", 3L, null, null).value()).isEqualTo(1);
+    }
+
     private Prior predict(String repo, Long number, Instant created, Long explicit) {
         Identity identity = new Identity(repo, number, created, explicit);
         return store.inTransaction(identity, prior -> {

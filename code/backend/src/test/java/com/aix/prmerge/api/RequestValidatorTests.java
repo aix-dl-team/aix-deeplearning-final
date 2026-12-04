@@ -22,6 +22,30 @@ class RequestValidatorTests {
     private final JsonMapper json = JsonMapper.builder().build();
     private final RequestValidator validator = new RequestValidator();
 
+    @ParameterizedTest
+    @ValueSource(strings = {"a", "İ"})
+    void oversizedNormalizedRepositoryIsRejectedBeforeDatabaseWrite(String unit) {
+        ObjectNode raw = json.createObjectNode();
+        raw.put("agent", "Claude_Code");
+        raw.putArray("files").addObject();
+        raw.putObject("repo").put("full_name", unit.repeat(1025));
+        ApiException error = assertThrows(ApiException.class, () -> validator.validate(raw));
+        assertEquals(400, error.status());
+        assertEquals("bad_request", error.code());
+    }
+
+    @Test
+    void repositoryAtDatabaseBoundaryAndWhitespaceAreAcceptedWithoutChangingRawInput() {
+        ObjectNode raw = json.createObjectNode();
+        raw.put("agent", "Claude_Code");
+        raw.putArray("files").addObject();
+        String name = "  " + "A".repeat(1024) + "  ";
+        raw.putObject("repo").put("full_name", name);
+        assertEquals(name, validator.validate(raw).repoFullName());
+        raw.withObject("repo").put("full_name", "İ".repeat(1024));
+        assertEquals(400, assertThrows(ApiException.class, () -> validator.validate(raw)).status());
+    }
+
     @Test
     void suppliedExampleIsAcceptedAndRawJsonIsPreserved() throws Exception {
         JsonNode raw = json.readTree(Files.readString(Path.of("../api/example_request.json")));

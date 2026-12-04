@@ -3,6 +3,7 @@ package com.aix.prmerge.api;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -38,6 +39,10 @@ public class RequestValidator {
         if (present(repo)) {
             requireObject(repo, "repo");
             repoFullName = optionalString(repo, "full_name", "repo.full_name");
+            // Match the stored key after normalization; reject client data before SQL can fail.
+            if (repoFullName != null && repoFullName.strip().toLowerCase(Locale.ROOT).length() > 1024) {
+                throw bad("repo.full_name은 앞뒤 공백 제거와 소문자 변환 후 1024자 이하여야 합니다");
+            }
             optionalString(repo, "language", "repo.language");
             optionalLong(repo, "stars", "repo.stars", false);
             optionalLong(repo, "forks", "repo.forks", false);

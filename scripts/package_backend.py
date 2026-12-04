@@ -30,7 +30,7 @@ def main():
         if not path.is_file() or digest(path) != expected:
             raise SystemExit("Changed since verification; run ./verify_project.sh again: " + relative)
     summary = {key: report[key] for key in ("result", "started_at", "finished_at", "tests_reexecuted", "java_tests",
-               "python_tests", "python_test_groups", "shared_model_files_unchanged", "communication", "integration", "environment", "sha256")}
+               "python_tests", "python_test_groups", "shared_model_files_unchanged", "communication", "integration", "environment", "sha256", "fault_injection")}
     summary["scope"] = "Local HTTP and native Redis/H2 verification; not model-accuracy evaluation or production load testing"
     summary_path = ROOT / "code/backend/docs/verification-summary.json"
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2))
@@ -44,7 +44,8 @@ def main():
                                           for part in path.relative_to(ROOT).parts):
                 files.add(path)
     for name in ("project_verification.json", "stack_verification.json", "stack_no_cache.json", "python-tests.xml",
-                 "communication_trace.log", "predict_cli.log", "java_tests.log", "python_tests.log", "pip_check.log"):
+                 "communication_trace.log", "predict_cli.log", "java_tests.log", "python_tests.log", "pip_check.log",
+                 "failure_verification.json", "fault_injection.log"):
         path = ARTIFACTS / name
         if path.exists():
             files.add(path)

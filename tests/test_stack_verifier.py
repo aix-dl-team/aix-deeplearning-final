@@ -1,6 +1,7 @@
 """검증 도구의 제어 경계만 검사한다. 실제 스택·Redis·프로세스는 조작하지 않는다."""
 import fcntl
 from pathlib import Path
+import subprocess
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -124,3 +125,112 @@ def test_model_recovery_passes_its_process_to_health_wait(isolated, monkeypatch)
     monkeypatch.setattr(verifier.local_stack, "wait_http", wait)
     verifier.resume_process(item)
     wait.assert_called_once_with(8001, process=process)
+
+
+@pytest.fixture
+def isolated_stack_start(monkeypatch, tmp_path):
+    """Exercise launcher file lifecycles while forbidding real processes, sockets, or Gradle."""
+    stack = verifier.local_stack
+    backend = tmp_path / "code/backend"
+    jar = backend / "build/libs/pr-merge-backend-0.0.1-SNAPSHOT.jar"
+    jar.parent.mkdir(parents=True)
+    jar.write_bytes(b"application version one")
+    state = tmp_path / ".runtime/stack"
+    state.mkdir(parents=True)
+    monkeypatch.setattr(stack, "ROOT", tmp_path)
+    monkeypatch.setattr(stack, "STATE", state)
+    monkeypatch.setattr(stack, "PID_FILE", state / "processes.json")
+    monkeypatch.setenv("JAVA_HOME", str(tmp_path / "jdk"))
+    stop = Mock()
+    monkeypatch.setattr(stack, "stop", stop)
+    monkeypatch.setattr(stack, "load_state", Mock(return_value=[]))
+    monkeypatch.setattr(stack, "owned_alive", Mock(return_value=False))
+    monkeypatch.setattr(stack, "free_port", Mock(return_value=True))
+    monkeypatch.setattr(stack, "wait_http", Mock())
+    monkeypatch.setattr(stack.subprocess, "run", Mock(side_effect=AssertionError("real build forbidden")))
+    monkeypatch.setattr(stack.subprocess, "check_output", Mock(side_effect=AssertionError("real CLI forbidden")))
+    monkeypatch.setattr(stack.os, "kill", Mock(side_effect=AssertionError("real kill forbidden")))
+    launches = []
+
+    def fake_spawn(name, command, cwd, env, processes):
+        launches.append({"name": name, "command": command, "cwd": cwd,
+                         "jar_contents": Path(command[-1]).read_bytes() if name == "java" else None})
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(stack, "spawn", fake_spawn)
+    args = SimpleNamespace(port=8080, model_port=8001, redis_port=6380,
+                           no_cache=True, external_redis=False, skip_build=True, ttl=60)
+    return SimpleNamespace(stack=stack, jar=jar, snapshot=state / "application.jar",
+                           backend=backend, launches=launches, stop=stop, args=args)
+
+
+def test_launcher_uses_snapshot_that_survives_rewriting_build_jar(isolated_stack_start):
+    setup = isolated_stack_start
+    setup.stack.start(setup.args)
+    launch = next(item for item in setup.launches if item["name"] == "java")
+    assert launch["command"][-2:] == ["-jar", str(setup.snapshot)]
+    assert launch["cwd"] == setup.backend  # H2의 상대 DB 위치는 유지한다.
+    assert launch["jar_contents"] == b"application version one"
+    setup.jar.write_bytes(b"Gradle rewrote the original JAR while Java is running")
+    assert setup.snapshot.read_bytes() == b"application version one"
+
+
+def test_new_start_refreshes_snapshot_after_previous_processes_stop(isolated_stack_start):
+    setup = isolated_stack_start
+    setup.stack.start(setup.args)
+    setup.jar.write_bytes(b"application version two")
+    setup.stack.start(setup.args)
+    assert setup.stop.call_count == 2
+    assert [item["jar_contents"] for item in setup.launches if item["name"] == "java"] == [
+        b"application version one", b"application version two"]
+    assert setup.snapshot.read_bytes() == b"application version two"
+
+
+def test_still_running_previous_stack_keeps_snapshot_unchanged(isolated_stack_start):
+    setup = isolated_stack_start
+    setup.snapshot.write_bytes(b"in-use snapshot")
+    setup.stack.load_state.return_value = [{"name": "java", "pid": 123}]
+    setup.stack.owned_alive.return_value = True
+    with pytest.raises(RuntimeError, match="still stopping"):
+        setup.stack.start(setup.args)
+    assert setup.snapshot.read_bytes() == b"in-use snapshot"
+    assert setup.launches == []
+    setup.stack.subprocess.run.assert_not_called()
+
+
+def test_failed_build_does_not_replace_previous_snapshot(isolated_stack_start):
+    setup = isolated_stack_start
+    setup.snapshot.write_bytes(b"previous snapshot")
+    setup.args.skip_build = False
+    setup.stack.subprocess.run.side_effect = subprocess.CalledProcessError(1, ["gradlew", "bootJar"])
+    with pytest.raises(subprocess.CalledProcessError):
+        setup.stack.start(setup.args)
+    assert setup.snapshot.read_bytes() == b"previous snapshot"
+    assert setup.launches == []
+
+
+def test_missing_build_jar_never_falls_back_to_stale_snapshot(isolated_stack_start):
+    setup = isolated_stack_start
+    setup.snapshot.write_bytes(b"previous snapshot")
+    setup.jar.unlink()
+    with pytest.raises(RuntimeError, match="JAR does not exist"):
+        setup.stack.start(setup.args)
+    assert setup.snapshot.read_bytes() == b"previous snapshot"
+    assert setup.launches == []
+
+
+def test_copy_failure_preserves_snapshot_and_cleans_up_new_processes(isolated_stack_start, monkeypatch):
+    setup = isolated_stack_start
+    setup.snapshot.write_bytes(b"previous snapshot")
+
+    def partial_copy(source, target):
+        target.write_bytes(b"incomplete new JAR")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(setup.stack.shutil, "copy2", partial_copy)
+    with pytest.raises(OSError, match="disk full"):
+        setup.stack.start(setup.args)
+    assert setup.snapshot.read_bytes() == b"previous snapshot"
+    assert list(setup.snapshot.parent.glob(".application-*.jar.tmp")) == []
+    assert [item["name"] for item in setup.launches] == ["model"]
+    assert setup.stop.call_count == 2  # 이전 스택 정리 + 이번에 시작한 모델 정리

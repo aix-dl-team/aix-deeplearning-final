@@ -8,10 +8,12 @@ import sys
 
 from fastapi.testclient import TestClient
 import pytest
+from xgboost.core import XGBoostError
 
 API_DIR = Path(__file__).resolve().parents[1] / "code" / "api"
 sys.path.insert(0, str(API_DIR))
 
+import model_server
 from model_server import create_app
 from pr_features import build_features
 
@@ -157,12 +159,13 @@ def test_empty_commits_falls_back_and_nonempty_commits_take_priority(client):
 
 
 @pytest.mark.parametrize("path", ["/predict", "/internal/prepare", "/internal/infer"])
-def test_malformed_json_utf8_and_nonfinite_json_are_400(client, path):
+@pytest.mark.parametrize("nonfinite", [float("nan"), float("inf"), float("-inf")], ids=["nan", "infinity", "negative-infinity"])
+def test_malformed_json_utf8_and_nonfinite_json_are_400(client, path, nonfinite):
     headers = {"Content-Type": "application/json"}
     assert_error(client.post(path, content=b'{"broken":', headers=headers), 400, "bad_request")
     assert_error(client.post(path, content=b'{"broken":"\xff"}', headers=headers), 400, "bad_request")
-    payload = {**EXAMPLE, "extra": float("nan")} if path != "/internal/infer" else {
-        "model_version": META["model_version"], "features": {**build_features(EXAMPLE), "stars": float("nan")},
+    payload = {**EXAMPLE, "extra": nonfinite} if path != "/internal/infer" else {
+        "model_version": META["model_version"], "features": {**build_features(EXAMPLE), "stars": nonfinite},
     }
     assert_error(client.post(path, content=json.dumps(payload), headers=headers), 400, "bad_request")
 
@@ -228,13 +231,22 @@ def test_model_version_change_requires_reprepare(client, predictor):
         "model_version": prepared["model_version"], "features": prepared["features"],
     }), 409, "model_version_mismatch")
     assert not predictor.calls
+    current = client.post("/internal/prepare", json=EXAMPLE).json()
+    assert current["model_version"] == "new-model"
+    assert current["feature_hash"] == prepared["feature_hash"]
+    recovered = client.post("/internal/infer", json={
+        "model_version": current["model_version"], "features": current["features"],
+    })
+    assert recovered.status_code == 200
+    assert recovered.json()["model_version"] == "new-model"
+    assert len(predictor.calls) == 1
 
 
 @pytest.mark.parametrize("change", [
     {"stars": -1}, {"stars": True}, {"stars": "2"}, {"stars": 1.5},
     {"stars": {"nested": 1}}, {"agent": None}, {"agent": "new-agent"},
     {"has_test": 2}, {"has_test": 1.0}, {"test_line_share": 1.1},
-    {"doc_file_share": -0.1}, {"title_len": None}, {"log_churn": -1},
+    {"doc_file_share": -0.1}, {"title_len": None}, {"log_churn": -1}, {"stars": 10**400},
 ])
 def test_inference_rejects_invalid_feature_values(client, change):
     features = {**build_features(EXAMPLE), **change}
@@ -265,3 +277,162 @@ def test_inference_failures_are_generic_500(failure, probability):
             response = active.post(path, json=payload)
             assert_error(response, 500, "model_error")
             assert "private details" not in response.text
+
+
+def prediction_payload(path):
+    if path == "/internal/infer":
+        return {"model_version": META["model_version"], "features": build_features(EXAMPLE)}
+    return copy.deepcopy(EXAMPLE)
+
+
+@pytest.mark.parametrize("path", ["/predict", "/internal/infer"])
+@pytest.mark.parametrize("output", [
+    True, False, float("nan"), float("inf"), float("-inf"), -0.01, 1.01, "0.5", None, [0.5], {"p": 0.5},
+], ids=["true", "false", "nan", "positive-infinity", "negative-infinity", "negative", "over-one",
+        "string", "null", "array", "object"])
+def test_invalid_model_output_is_500_and_same_worker_recovers(client, predictor, path, output):
+    predictor.probability = output
+    payload = prediction_payload(path)
+    assert_error(client.post(path, json=payload), 500, "model_error")
+    assert client.get("/health").status_code == 200
+    predictor.probability = 0.8123
+    recovered = client.post(path, json=payload)
+    assert recovered.status_code == 200
+    assert recovered.json()["merge_probability"] == 0.8123
+    assert len(predictor.calls) == 2
+
+
+@pytest.mark.parametrize("path", ["/predict", "/internal/infer"])
+@pytest.mark.parametrize("failure_type", [RuntimeError, ValueError], ids=["runtime-error", "value-error"])
+def test_transient_inference_exception_is_500_and_same_worker_recovers(client, predictor, path, failure_type):
+    predictor.failure = failure_type("private model inference failure")
+    payload = prediction_payload(path)
+    failed = client.post(path, json=payload)
+    assert_error(failed, 500, "model_error")
+    assert "private model inference failure" not in failed.text
+    assert len(predictor.calls) == 1
+    assert client.get("/health").status_code == 200
+    assert client.post("/internal/prepare", json=EXAMPLE).status_code == 200
+    assert len(predictor.calls) == 1  # 준비 단계는 장애 중인 추론을 호출하지 않는다.
+    predictor.failure = None
+    recovered = client.post(path, json=payload)
+    assert recovered.status_code == 200
+    assert recovered.json()["merge_probability"] == 0.9165
+    assert len(predictor.calls) == 2
+
+
+@pytest.mark.parametrize("path", ["/predict", "/internal/infer"])
+@pytest.mark.parametrize("probability", [0.0, 1.0])
+def test_probability_boundaries_are_successful(client, predictor, path, probability):
+    predictor.probability = probability
+    response = client.post(path, json=prediction_payload(path))
+    assert response.status_code == 200
+    assert response.json()["merge_probability"] == probability
+
+
+@pytest.mark.parametrize("path", ["/predict", "/internal/prepare"])
+@pytest.mark.parametrize("failure_type", [RuntimeError, ValueError], ids=["runtime-error", "value-error"])
+def test_feature_builder_failure_is_server_error_and_recovers(client, predictor, monkeypatch, path, failure_type):
+    calls = []
+
+    def flaky_builder(raw):
+        calls.append(copy.deepcopy(raw))
+        if len(calls) == 1:
+            raise failure_type("private feature pipeline failure")
+        return build_features(raw)
+
+    monkeypatch.setattr(model_server.pr_features, "build_features", flaky_builder)
+    failed = client.post(path, json=EXAMPLE)
+    assert_error(failed, 500, "model_error")
+    assert "private feature pipeline failure" not in failed.text
+    assert not predictor.calls
+    assert client.get("/health").status_code == 200
+    recovered = client.post(path, json=EXAMPLE)
+    assert recovered.status_code == 200
+    if path == "/internal/prepare":
+        assert recovered.json()["features"] == build_features(EXAMPLE)
+        assert not predictor.calls
+    else:
+        assert recovered.json()["merge_probability"] == predictor.probability
+        assert len(predictor.calls) == 1
+    assert calls == [EXAMPLE, EXAMPLE]
+
+
+@pytest.mark.parametrize("path", ["/predict", "/internal/prepare"])
+@pytest.mark.parametrize("fault", ["missing-key", "extra-key", "nested-number", "nan", "bad-ratio"])
+def test_corrupt_generated_features_are_500_before_inference(client, predictor, monkeypatch, path, fault):
+    calls = []
+
+    def faulty_builder(raw):
+        features = build_features(raw)
+        calls.append(True)
+        if len(calls) == 1:
+            if fault == "missing-key":
+                del features["stars"]
+            elif fault == "extra-key":
+                features["debug"] = 1
+            elif fault == "nested-number":
+                features["n_files"] = {"count": 1}
+            elif fault == "nan":
+                features["log_churn"] = float("nan")
+            else:
+                features["test_line_share"] = 1.5
+        return features
+
+    monkeypatch.setattr(model_server.pr_features, "build_features", faulty_builder)
+    assert_error(client.post(path, json=EXAMPLE), 500, "model_error")
+    assert not predictor.calls
+    recovered = client.post(path, json=EXAMPLE)
+    assert recovered.status_code == 200
+    assert len(predictor.calls) == (1 if path == "/predict" else 0)
+
+
+def test_hash_preparation_failure_recovers_without_loading_or_running_model(client, predictor, monkeypatch):
+    original = model_server.canonical_feature_hash
+    calls = []
+
+    def flaky_hash(features):
+        calls.append(True)
+        if len(calls) == 1:
+            raise RuntimeError("private hash preparation failure")
+        return original(features)
+
+    monkeypatch.setattr(model_server, "canonical_feature_hash", flaky_hash)
+    failed = client.post("/internal/prepare", json=EXAMPLE)
+    assert_error(failed, 500, "model_error")
+    assert "private hash preparation failure" not in failed.text
+    recovered = client.post("/internal/prepare", json=EXAMPLE)
+    assert recovered.status_code == 200
+    assert recovered.json()["feature_hash"] == original(build_features(EXAMPLE))
+    assert not predictor.calls
+
+
+@pytest.mark.parametrize("fault", ["missing-metadata", "corrupt-model"])
+def test_real_worker_startup_failure_does_not_publish_service_and_can_restart(tmp_path, monkeypatch, fault):
+    if fault == "corrupt-model":
+        (tmp_path / "model_meta.json").write_text(json.dumps(META), encoding="utf-8")
+        (tmp_path / "model_r1.json").write_text("not an XGBoost model", encoding="utf-8")
+    monkeypatch.setenv("PR_API_MODEL_DIR", str(tmp_path))
+    application = create_app()
+    expected_error = FileNotFoundError if fault == "missing-metadata" else XGBoostError
+    with pytest.raises(expected_error):
+        with TestClient(application):
+            pytest.fail("worker must not complete startup with missing/corrupt model artifacts")
+    assert not hasattr(application.state, "service")
+
+    monkeypatch.setenv("PR_API_MODEL_DIR", str(API_DIR))
+    with TestClient(application) as recovered:
+        assert recovered.get("/health").json() == {"status": "ok", "model_version": META["model_version"]}
+        response = recovered.post("/predict", json=EXAMPLE)
+        assert response.status_code == 200
+        assert response.json()["merge_probability"] == 0.9165
+
+
+def test_invalid_internal_input_does_not_call_model_and_next_request_succeeds(client, predictor):
+    invalid = prediction_payload("/internal/infer")
+    invalid["features"]["stars"] = True
+    assert_error(client.post("/internal/infer", json=invalid), 422, "invalid_pr")
+    assert not predictor.calls
+    recovered = client.post("/internal/infer", json=prediction_payload("/internal/infer"))
+    assert recovered.status_code == 200
+    assert len(predictor.calls) == 1
