@@ -1,5 +1,6 @@
 """검증 도구의 제어 경계만 검사한다. 실제 스택·Redis·프로세스는 조작하지 않는다."""
 import fcntl
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -234,3 +235,73 @@ def test_copy_failure_preserves_snapshot_and_cleans_up_new_processes(isolated_st
     assert list(setup.snapshot.parent.glob(".application-*.jar.tmp")) == []
     assert [item["name"] for item in setup.launches] == ["model"]
     assert setup.stop.call_count == 2  # 이전 스택 정리 + 이번에 시작한 모델 정리
+
+
+def test_model_launcher_bounds_uvicorn_connections_and_shutdown(isolated_stack_start):
+    setup = isolated_stack_start
+    setup.stack.start(setup.args)
+    command = next(item["command"] for item in setup.launches if item["name"] == "model")
+    assert command[command.index("--limit-concurrency") + 1] == "16"
+    assert command[command.index("--timeout-keep-alive") + 1] == "5"
+    assert command[command.index("--timeout-graceful-shutdown") + 1] == "10"
+
+
+@pytest.fixture
+def isolated_stack_stop(monkeypatch, tmp_path):
+    stack = verifier.local_stack
+    state = tmp_path / "stack"
+    state.mkdir()
+    original = [{"name": name, "pid": pid, "birth": "owned"}
+                for name, pid in (("redis", 100), ("model", 200), ("java", 300))]
+    pid_file = state / "processes.json"
+    pid_file.write_text(json.dumps(original))
+    monkeypatch.setattr(stack, "STATE", state)
+    monkeypatch.setattr(stack, "PID_FILE", pid_file)
+    clock = [0.0]
+    monkeypatch.setattr(stack.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(stack.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    killed = []
+    alive = {100, 200, 300}
+    monkeypatch.setattr(stack, "owned_alive", lambda item: item["pid"] in alive)
+    return SimpleNamespace(stack=stack, original=original, clock=clock, killed=killed, alive=alive)
+
+
+@pytest.mark.parametrize("blocked_name", ["java", "model"])
+def test_stop_retains_dependency_order_when_shutdown_does_not_finish(isolated_stack_stop, monkeypatch, blocked_name):
+    setup = isolated_stack_stop
+    blocked = next(item["pid"] for item in setup.original if item["name"] == blocked_name)
+
+    def terminate(pid, signum):
+        setup.killed.append(pid)
+        if pid != blocked:
+            setup.alive.remove(pid)
+
+    monkeypatch.setattr(setup.stack.os, "kill", terminate)
+    setup.stack.stop()
+    expected = setup.original if blocked_name == "java" else setup.original[:2]
+    assert setup.stack.load_state() == expected
+    assert setup.killed == ([300] if blocked_name == "java" else [300, 200])
+    assert setup.clock[0] >= 20
+    assert 100 in setup.alive  # Redis is not killed underneath a still-draining service.
+
+
+def test_stop_allows_java_more_than_ten_seconds_before_stopping_dependencies(isolated_stack_stop, monkeypatch):
+    setup = isolated_stack_stop
+    events = []
+
+    def owned(item):
+        if item["pid"] == 300 and setup.clock[0] >= 15:
+            setup.alive.discard(300)
+        return item["pid"] in setup.alive
+
+    def terminate(pid, signum):
+        events.append((pid, setup.clock[0]))
+        if pid != 300:
+            setup.alive.remove(pid)
+
+    monkeypatch.setattr(setup.stack, "owned_alive", owned)
+    monkeypatch.setattr(setup.stack.os, "kill", terminate)
+    setup.stack.stop()
+    assert [pid for pid, _ in events] == [300, 200, 100]
+    assert events[1][1] >= 15
+    assert setup.stack.load_state() == []

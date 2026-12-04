@@ -5,6 +5,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.List;
@@ -14,7 +15,9 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
@@ -25,6 +28,8 @@ import tools.jackson.databind.ObjectReader;
 import tools.jackson.databind.node.ObjectNode;
 
 import com.aix.prmerge.api.ApiException;
+import com.aix.prmerge.resilience.ModelCircuitBreaker;
+import com.aix.prmerge.resilience.RequestBudget;
 
 @Component
 public class InferenceClient {
@@ -41,19 +46,37 @@ public class InferenceClient {
     private final HttpClient client;
     private final String baseUrl;
     private final Duration requestTimeout;
+    private final ModelCircuitBreaker preparationCircuit;
+    private final ModelCircuitBreaker inferenceCircuit;
 
+    /** Existing direct callers retain per-call behavior; Spring enables endpoint breakers below. */
+    public InferenceClient(ObjectMapper mapper,
+                           String baseUrl, long connectMs, long requestMs) {
+        this(mapper, baseUrl, connectMs, requestMs, false, 3, 2000);
+    }
+
+    @Autowired
     public InferenceClient(ObjectMapper mapper,
                            @Value("${app.model.base-url}") String baseUrl,
                            @Value("${app.model.connect-timeout-ms:500}") long connectMs,
-                           @Value("${app.model.request-timeout-ms:3000}") long requestMs) {
+                           @Value("${app.model.request-timeout-ms:3000}") long requestMs,
+                           @Value("${app.model.circuit.enabled:true}") boolean circuitEnabled,
+                           @Value("${app.model.circuit.failure-threshold:3}") int failureThreshold,
+                           @Value("${app.model.circuit.open-ms:2000}") long openMillis) {
         this.mapper = mapper;
         this.responseReader = mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         this.baseUrl = baseUrl.replaceAll("/+$", "");
         this.requestTimeout = Duration.ofMillis(requestMs);
         this.client = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(connectMs)).build();
+        this.preparationCircuit = new ModelCircuitBreaker(circuitEnabled, failureThreshold, openMillis);
+        this.inferenceCircuit = new ModelCircuitBreaker(circuitEnabled, failureThreshold, openMillis);
     }
 
     public PreparedPrediction prepare(JsonNode raw) {
+        return withCircuit(preparationCircuit, () -> prepareResponse(raw));
+    }
+
+    private PreparedPrediction prepareResponse(JsonNode raw) {
         JsonNode node = post("/internal/prepare", raw);
         String version = text(node, "model_version");
         String hash = text(node, "feature_hash");
@@ -67,6 +90,10 @@ public class InferenceClient {
     }
 
     public ModelPrediction infer(PreparedPrediction prepared) {
+        return withCircuit(inferenceCircuit, () -> inferResponse(prepared));
+    }
+
+    private ModelPrediction inferResponse(PreparedPrediction prepared) {
         ObjectNode body = mapper.createObjectNode();
         body.put("model_version", prepared.modelVersion());
         body.set("features", prepared.features());
@@ -80,10 +107,41 @@ public class InferenceClient {
         return new ModelPrediction(probability, version, elapsed);
     }
 
+    public boolean canAttempt() {
+        return preparationCircuit.canAttempt() && inferenceCircuit.canAttempt();
+    }
+
+    private <T> T withCircuit(ModelCircuitBreaker circuit, Supplier<T> call) {
+        RequestBudget.check();
+        try (var permit = circuit.acquire()) {
+            try {
+                T result = call.get();
+                RequestBudget.check();
+                permit.success();
+                return result;
+            } catch (ModelVersionChangedException versionChanged) {
+                RequestBudget.check();
+                permit.success();
+                throw versionChanged;
+            } catch (ApiException error) {
+                RequestBudget.check();
+                if (error.status() == 400 || error.status() == 422
+                        || (error.status() == 503 && error.code().equals("model_busy"))) permit.success();
+                else if (error.status() == 500 && !Thread.currentThread().isInterrupted()) permit.failure();
+                throw error;
+            } catch (RuntimeException error) {
+                permit.failure();
+                throw error;
+            }
+        }
+    }
+
     private JsonNode post(String path, JsonNode body) {
+        long timeoutMs = RequestBudget.remainingMillis(requestTimeout.toMillis());
+        boolean budgetLimited = timeoutMs < requestTimeout.toMillis();
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + path))
-                    .timeout(requestTimeout).header("Content-Type", "application/json")
+                    .timeout(Duration.ofMillis(timeoutMs)).header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body))).build();
             HttpResponse<byte[]> response = sendWithDeadline(request);
             if (response.statusCode() == 409) {
@@ -97,6 +155,13 @@ public class InferenceClient {
                 String message = text(error, "message");
                 throw new ApiException(response.statusCode(), expectedCode, message);
             }
+            if (response.statusCode() == 503) {
+                JsonNode error = readResponse(response.body()).get("error");
+                if (error == null || !error.isObject() || !"model_busy".equals(text(error, "code")))
+                    throw invalidResponse();
+                text(error, "message"); // A healthy capacity rejection still follows the error contract.
+                throw new ApiException(503, "model_busy", "모델 서버가 사용 중입니다. 잠시 후 다시 요청하세요");
+            }
             if (response.statusCode() != 200) {
                 throw new ApiException(500, "model_error", "모델 서버가 예측을 완료하지 못했습니다");
             }
@@ -105,8 +170,12 @@ public class InferenceClient {
             Thread.currentThread().interrupt();
             throw new ApiException(500, "model_error", "모델 요청이 중단되었습니다");
         } catch (TimeoutException exc) {
+            RequestBudget.check();
+            if (budgetLimited) throw budgetTimeout();
             throw new ApiException(500, "model_error", "모델 서버에 연결할 수 없거나 응답 시간이 초과되었습니다");
         } catch (ExecutionException exc) {
+            RequestBudget.check();
+            if (budgetLimited && exc.getCause() instanceof HttpTimeoutException) throw budgetTimeout();
             if (exc.getCause() instanceof IOException) {
                 throw new ApiException(500, "model_error", "모델 서버에 연결할 수 없거나 응답 시간이 초과되었습니다");
             }
@@ -124,11 +193,12 @@ public class InferenceClient {
 
     private HttpResponse<byte[]> sendWithDeadline(HttpRequest request)
             throws InterruptedException, ExecutionException, TimeoutException {
+        long timeoutMs = RequestBudget.remainingMillis(request.timeout().orElse(requestTimeout).toMillis());
         var pending = client.sendAsync(request, ignored -> new LimitedBodySubscriber());
         try {
             // HttpRequest.timeout alone can stop timing after response headers.
             // This future completes only after the entire bounded body is read.
-            return pending.get(requestTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            return pending.get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (InterruptedException | TimeoutException exc) {
             pending.cancel(true);
             throw exc;
@@ -215,5 +285,9 @@ public class InferenceClient {
 
     private ApiException invalidResponse() {
         return new ApiException(500, "model_error", "모델 서버 응답 형식이 올바르지 않습니다");
+    }
+
+    private ApiException budgetTimeout() {
+        return new ApiException(504, "request_timeout", "요청 처리 시간이 초과되었습니다. 같은 요청 키로 다시 확인하세요");
     }
 }

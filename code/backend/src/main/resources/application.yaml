@@ -2,9 +2,15 @@ spring:
   application:
     name: pr-merge-backend
   datasource:
-    url: ${DB_URL:jdbc:h2:file:./data/prmerge;DB_CLOSE_ON_EXIT=FALSE;LOCK_TIMEOUT=15000}
+    url: ${DB_URL:jdbc:h2:file:./data/prmerge;DB_CLOSE_ON_EXIT=FALSE;LOCK_TIMEOUT=1000;WRITE_DELAY=0}
     username: sa
     password: ""
+    hikari:
+      maximum-pool-size: 8
+      connection-timeout: 500
+      validation-timeout: 250
+  lifecycle:
+    timeout-per-shutdown-phase: 10s
   sql:
     init:
       mode: always
@@ -16,6 +22,10 @@ spring:
       timeout: 100ms
 
 app:
+  traffic:
+    max-in-flight: ${MAX_IN_FLIGHT:8}
+    max-request-bytes: ${MAX_REQUEST_BYTES:1048576}
+    request-budget-ms: ${REQUEST_BUDGET_MS:8000}
   model:
     base-url: ${MODEL_BASE_URL:http://127.0.0.1:8001}
     connect-timeout-ms: 500
@@ -29,5 +39,15 @@ springdoc:
     path: /docs
 
 server:
+  shutdown: graceful
+  tomcat:
+    threads:
+      max: 32
+      min-spare: 4
+    max-connections: 128
+    accept-count: 32
+    connection-timeout: 2s
+    keep-alive-timeout: 5s
+    max-swallow-size: 1MB
   address: ${SERVER_ADDRESS:127.0.0.1}
   port: ${SERVER_PORT:8080}

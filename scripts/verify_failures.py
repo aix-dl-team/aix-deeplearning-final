@@ -83,6 +83,10 @@ class FaultProxy:
             def log_message(self, *_args):
                 pass
 
+            def do_GET(self):
+                result = proxy.client.get(self.path)
+                self.send(result.status_code, result.content)
+
             def do_POST(self):
                 try:
                     self.handle_post()
@@ -106,6 +110,11 @@ class FaultProxy:
                     if mode == "hold_prepare_once" and self.path.endswith("prepare"):
                         proxy.mode = "normal"
                 prepare = self.path.endswith("prepare")
+                if mode == "delay_both":
+                    time.sleep(.65)
+                if mode == "hold_infer" and not prepare:
+                    proxy.entered.set()
+                    proxy.release.wait(timeout=4)
                 if mode == "hold_prepare_once" and prepare:
                     proxy.entered.set()
                     proxy.release.wait(timeout=3)
@@ -126,6 +135,9 @@ class FaultProxy:
                     return
                 if mode == "internal_500" and prepare:
                     self.send(500, b'{"error":{"code":"model_error","message":"SENSITIVE_INTERNAL_DETAIL"}}')
+                    return
+                if (mode == "prepare_busy" and prepare) or (mode == "infer_busy" and not prepare):
+                    self.send(503, b'{"error":{"code":"model_busy","message":"busy"}}')
                     return
                 if mode == "invalid_400" and prepare:
                     self.send(400, b'{"detail":"SENSITIVE_INTERNAL_DETAIL"}')
@@ -194,7 +206,7 @@ def main():
     # Test startup must not inherit a production datasource/config/profile or JVM -D overrides.
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("SPRING_", "APP_", "SERVER_", "MODEL_", "CACHE_", "REDIS_"))
-           and key not in {"DB_URL", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "PR_API_MODEL_DIR"}}
+           and key not in {"DB_URL", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "PR_API_MODEL_DIR", "MAX_IN_FLIGHT", "MAX_REQUEST_BYTES", "REQUEST_BUDGET_MS"}}
     env["PR_API_MODEL_DIR"] = str(ROOT / "code/api")
     java_home = env.get("JAVA_HOME")
     if not java_home and Path("/usr/libexec/java_home").exists():
@@ -469,10 +481,11 @@ ALTER TABLE observed_prs ADD CONSTRAINT IF NOT EXISTS fault_observe CHECK (repo_
         def identity_request(payload, expected=200):
             response = client.post(api + "/predict", json=payload)
             require(response.status_code == expected, f"identity request: {response.status_code}: {response.text}")
-            if expected == 500:
-                require(response.json()["error"]["code"] == "model_error" and "x-request-id" not in response.headers,
+            if expected != 200:
+                code = "model_error" if expected == 500 else "storage_unavailable"
+                require(response.json()["error"]["code"] == code and "x-request-id" not in response.headers,
                         "DB failure did not return the common error contract")
-                return {"status": 500}
+                return {"status": expected}
             saved = client.get(api + "/predictions/" + response.headers["x-request-id"])
             require(saved.status_code == 200, "identity result not committed")
             return {"status": 200, "prior": saved.json()["repo_prior_prs"]}
@@ -493,7 +506,7 @@ ALTER TABLE observed_prs ADD CONSTRAINT IF NOT EXISTS fault_observe CHECK (repo_
                 first = pool.submit(identity_request, identity(repo, 1))
                 try:
                     require(proxy.entered.wait(timeout=2), "first request did not hold repository lock")
-                    failed = identity_request(identity(repo, 2), 500)
+                    failed = identity_request(identity(repo, 2), 503)
                 finally:
                     proxy.release.set()
                 require(first.result(timeout=5)["prior"] == 1, "lock holder did not complete")

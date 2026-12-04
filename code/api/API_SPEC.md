@@ -27,6 +27,8 @@ DB는 로컬 파일 H2를 사용한다. Redis에는 확률만 TTL 60초로 저�
 
 Java 프로젝트는 [`code/backend`](../backend/README.md)에 있고, 전체 연결 구조는 [아키텍처 그림](../backend/docs/architecture.png)을 참고한다.
 
+동시 요청 제한·응답 유실 재시도·종료와 감시는 [트래픽·종료 대응 안내](../backend/docs/TRAFFIC_RESILIENCE.md)에 정리했다. 이번 확장의 최종 전체 검증 원자료는 통합 보고 갱신 후 확인한다.
+
 ## 한눈에 보기
 
 - 모델: **R1** (겉정보 + 바뀐 코드 통계, 피처 17개, XGBoost). 실험에서 비용 대비 성능이 가장 좋았다.
@@ -88,6 +90,24 @@ Python 3.11 이상이 필요하며, macOS OpenMP 등 운영체제별 준비와 �
 | `commits` | `commits`나 `files` 중 하나는 필수 | 커밋마다 바뀐 파일 목록. 파일마다 `filename`, `additions`(추가 줄 수), `deletions`(삭제 줄 수) |
 | `files` | 위와 같음 | 커밋 구분 없이 파일 목록만 줄 때. 커밋 1개짜리 PR로 보고 계산한다 |
 
+### 선택 헤더: Idempotency-Key
+
+응답을 받기 전에 연결이 끊기거나 서버를 재시작해 결과가 불확실하면, 처음 요청부터 `Idempotency-Key`를 지정하고 **같은 키와 같은 JSON**으로 재시도한다.
+
+```sh
+curl -i http://127.0.0.1:8080/predict \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: prediction-example-001' \
+  --data-binary @code/api/example_request.json
+```
+
+- 키는 `[A-Za-z0-9._:-]`로 이루어진 1~128자다. 빈 값·공백·다른 문자는 400이다. 헤더를 생략하면 기존처럼 요청마다 새 예측 기록을 만든다.
+- 객체 키를 모든 깊이에서 정렬한 요청 JSON의 SHA-256으로 비교한다. 객체 필드 순서는 무시하지만 배열 순서, 값, 필드 누락과 `null`은 구별한다.
+- 같은 키·같은 JSON의 성공 결과는 같은 `X-Request-ID`·확률·모델 버전·`elapsed_ms`로 재전송한다. 모델을 다시 호출하거나 로그·관측 PR을 추가하지 않으며 H2 재시작 뒤에도 같은 DB 파일의 결과를 사용한다.
+- 같은 키·다른 JSON은 409 `idempotency_conflict`다. 새 논리 요청이나 새 모델로 다시 평가할 요청에는 새 키를 사용한다.
+- 키 행 잠금 → 저장소 행 잠금 → 예측 로그·관측·키 결과 저장을 한 트랜잭션으로 처리한다. 커밋되지 않은 실패는 성공 키를 남기지 않아 다시 시도할 수 있다.
+- 결과 키는 H2에 보존하며 **자동 TTL·청소가 없다**. Redis의 60초 확률 캐시와 별개다. DB 삭제·교체 후의 복원이나 여러 서버 간 HA를 제공하는 기능은 아니다.
+
 ## 응답
 
 성공 (200):
@@ -98,17 +118,37 @@ Python 3.11 이상이 필요하며, macOS OpenMP 등 운영체제별 준비와 �
 
 - `merge_probability`: 머지될 확률 (0~1, 소수 넷째 자리). 낮을수록 먼저 검토할 후보다
 - `model_version`: 어떤 모델이 계산했는지. 결과를 저장할 때 꼭 같이 남긴다
-- `elapsed_ms`: 이번 요청의 피처 계산 + 실제 모델 추론 시간(밀리초). 캐시 HIT이면 추론은 생략되므로 피처 시간만 포함한다. 과거 요청의 시간을 재사용하지 않는다. HTTP, Redis, DB 대기·저장은 제외한다.
+- `elapsed_ms`: 새 예측의 피처 계산 + 실제 모델 추론 시간(밀리초). Redis HIT이면 추론을 생략해 현재 피처 시간만 포함한다. Idempotency-Key 재전송은 최초 성공 응답의 이 값을 그대로 사용한다. HTTP, Redis, DB 대기·저장은 제외한다.
 
-추가 헤더는 `X-Request-ID`(저장 이력 ID), `X-Cache`(`HIT`/`MISS`/`BYPASS`), `X-Processing-Time-Ms`(Java 서비스 진입부터 DB 커밋 완료까지)다. 클라이언트에서 측정한 HTTP 왕복 시간은 이들보다 범위가 넓다.
+추가 헤더는 `X-Request-ID`(저장 이력 ID), `X-Cache`(`HIT`/`MISS`/`BYPASS`), `X-Processing-Time-Ms`(현재 Java 서비스 진입부터 DB 커밋 완료까지)다. Idempotency-Key 재전송에서는 ID와 캐시 상태를 최초 성공 결과에서 가져오고, 처리 헤더 시간은 현재 재조회 요청에 대해 측정한다. 클라이언트에서 측정한 HTTP 왕복 시간은 이들보다 범위가 넓다.
 
 오류 (공통 형식 `{"error": {"code": "...", "message": "..."}}`):
 
 | 상태 코드 | `code` | 언제 |
 | --- | --- | --- |
-| 400 | `bad_request` | JSON이 아니거나 `agent`, `commits`/`files`가 없음 |
+| 400 | `bad_request` | JSON·필드 형식 오류 또는 필수값 누락 |
+| 409 | `idempotency_conflict` | 성공한 키를 다른 JSON에 재사용함 |
+| 413 | `payload_too_large` | 요청 본문이 기본 1MiB 상한을 초과함 |
 | 422 | `invalid_pr` | 학습하지 않은 에이전트, 파일 변경 정보가 하나도 없는 PR (학습에서도 뺐다) |
+| 429 | `too_many_requests` | Java의 동시 처리 상한을 초과함 |
 | 500 | `model_error` | 모델 서버 연결·응답 시간 초과, 모델 응답·추론 오류 또는 DB 등 백엔드 처리 실패 |
+| 503 | `dependency_unavailable`, `model_busy`, `storage_unavailable`, `shutting_down` | 모델 처리 슬롯 포화, 모델 회로가 열림, DB 잠금·연결의 일시 장애, 애플리케이션 종료 중 |
+| 504 | `request_timeout` | 요청 처리 예산이 만료됨 |
+
+429·503에는 `Retry-After: 1`을 반환한다. 413·504에는 이 헤더를 보장하지 않는다. 일시 장애나 연결 유실은 같은 Idempotency-Key와 JSON으로 횟수를 제한해 재시도한다. 400·409·413·422는 입력·키를 확인하고 수정한다. 불완전한 본문의 읽기 timeout 등 컨테이너 경계에서는 컨테이너 오류나 연결 종료가 발생해 애플리케이션 오류 JSON을 보장하지 않는다. 프로세스 강제 종료·기동 전에도 연결 실패가 발생할 수 있다.
+
+### 처리 상한과 상태 확인
+
+기본 Java 설정은 `/predict`·`/predictions`의 동시 처리 8개, POST 본문 1MiB, 요청 예산 8,000ms다. 애플리케이션 대기열을 늘리지 않고 상한을 넘는 요청은 429로 거부한다. 모델 HTTP 호출은 회당 최대 3,000ms이며 남은 요청 예산이 더 짧으면 그 값으로 줄인다. DB 행 잠금도 남은 예산을 적용하고 커밋 직전에 만료를 검사한다. 이 값은 운영 부하 성능이나 모든 네트워크 단계의 8초 응답 SLA를 뜻하지 않는다.
+
+Spring에서 사용하는 모델 클라이언트는 prepare·infer별로 회로를 분리한다. 기본 연속 장애 3회 뒤 2초 동안 새 호출을 503으로 거부하고, 이후 한 호출로 복구를 확인한다. 정상 입력 오류 400/422, 모델 버전 변경 409, 유효한 `model_busy` 503은 장애 횟수에 포함하지 않는다. Redis 장애 시 우회와도 별개다.
+
+| Java 경로 | 의미 |
+| --- | --- |
+| `GET /health` | Java HTTP가 응답하는지 확인. `UP`은 모델·DB·Redis 준비 완료를 뜻하지 않음 |
+| `GET /ready` | 종료 상태·모델 회로·짧은 모델 health/DB 연결 점검. 200 `READY` 또는 503 `NOT_READY`와 `Retry-After: 1` |
+
+`/ready`는 실제 추론을 실행하지 않고 Redis나 빈 처리 슬롯을 검사하지 않는다. 상태 점검의 본문은 위 오류 envelope와 달리 `{"status":"READY"}` 또는 `{"status":"NOT_READY"}`다. 기본값·감시 실행·안전한 재시도는 [운영 안내](../backend/docs/TRAFFIC_RESILIENCE.md)를 따른다.
 
 ## 이력 집계와 결과 저장
 
@@ -119,7 +159,7 @@ Python 3.11 이상이 필요하며, macOS OpenMP 등 운영체제별 준비와 �
 3. 둘 다 있으면 같은 저장소의 **서로 다른 PR**을 센다. 현재 PR은 제외하며 반복 호출은 새 PR로 세지 않는다. 저장소 이름은 공백 제거·소문자로 정규화한다.
 4. 현재 PR에 `created_at`이 있으면 생성 시각이 **엄격히 이전인** 이력만 센다. 시각이 없는 과거 이력과 같은 시각·미래 PR은 제외한다. 없으면 지금까지 관측한 다른 PR 수를 쓴다.
 
-성공한 요청만 기록한다. 집계→모델 호출→저장을 한 트랜잭션으로 묶고 저장소 단위 행 잠금으로 동시에 들어온 요청의 집계를 순서대로 처리한다. H2 기본 잠금 대기는 15초, 모델 HTTP 호출별 제한은 3초이며 한 번의 버전 변경 재시도만 허용한다. 같은 저장소에 긴 대기열이 생기면 잠금 시간 초과가 날 수 있다. 이 수는 GitHub 전체 이력이 아닌 **이 서버가 관측한 PR의 근사치**다.
+새 예측이 성공한 요청만 기록하며, 같은 Idempotency-Key의 재전송은 기존 기록을 재사용한다. 집계→모델 호출→저장을 한 트랜잭션으로 묶고 저장소 단위 행 잠금으로 동시에 들어온 요청의 집계를 순서대로 처리한다. 이 프로젝트의 H2 기본 잠금 대기는 1초이며 남은 요청 예산이 더 짧으면 줄인다. 모델 HTTP 호출별 최대 3초와 한 번의 버전 변경 재시도도 전체 요청 예산 안에서 수행한다. 잠금·연결의 일시 장애는 503, 예산 만료는 504가 될 수 있다. 이 수는 GitHub 전체 이력이 아닌 **이 서버가 관측한 PR의 근사치**다.
 
 요청 하나마다 아래를 저장해 두면, 나중에 PR이 실제로 머지됐는지 붙여서 **실제 서비스에서의 정확도**를 잴 수 있다.
 
@@ -140,9 +180,14 @@ H2 파일은 `code/backend/data/prmerge.mv.db`에 생성된다. `actual_result` 
 | 경로 | 입력 | 출력 |
 | --- | --- | --- |
 | `GET /health` | 없음 | `status`, `model_version` |
+| `GET /ready` | 없음 | 모델 서버 준비 상태 `READY`/`NOT_READY`, `model_version` |
 | `POST /internal/prepare` | 기존 PR JSON. Java에서 결정한 `repo_prior_prs` 포함 | `model_version`, `feature_hash`, `features`(17개), `feature_elapsed_ms` |
 | `POST /internal/infer` | `model_version`, `features` | `merge_probability`, `model_version`, `inference_elapsed_ms` |
 | `POST /predict` | 기존 PR JSON | 기존 3개 필드. Python 단독 점검용 |
+
+Python 직접 요청에도 동시 처리 기본 8개·본문 1MiB를 적용한다. 본문 전체 읽기 제한은 `MODEL_BODY_READ_TIMEOUT_MS` 기본 2,000ms이며 초과 시 408 `request_body_timeout`과 `Connection: close`를 반환한다. Java의 전체 요청 예산 504와는 별도이며, 내부 서버의 상태 코드를 모두 Java 외부 API에 그대로 전달하는 계약은 아니다.
+
+Python은 실행 중인 작업이 `MODEL_TASK_STALL_MS` 기본 30,000ms를 넘으면 `/health`를 503 `STALLED`로 표시해 감시기가 복구를 판단하게 한다. 정상적인 슬롯 포화 자체는 `/health` 200을 유지한다. 오래 걸리는 native 작업의 즉시 취소나 HA를 제공하는 기능은 아니다.
 
 `feature_hash`는 피처 JSON을 키 정렬·공백 없이·UTF-8(`ensure_ascii=False`)로 직렬화한 SHA-256이다. `null`을 유지하고 NaN/Infinity는 허용하지 않는다. 캐시 키는 `prmerge:v1:{model_version}:{feature_hash}`다. 요청마다 prepare를 먼저 호출하므로 이력 변화와 모델 버전이 반영된다. 캐시 MISS/BYPASS일 때만 infer를 호출한다. 버전이 바뀌면 내부 infer는 409 `model_version_mismatch`를 반환하며 Java는 prepare부터 한 번 다시 시도한다. 계속 불일치하면 외부에는 500 `model_error`를 반환한다.
 

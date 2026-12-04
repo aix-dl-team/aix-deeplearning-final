@@ -1,12 +1,15 @@
 """Python 모델 서버의 공개/내부 HTTP 계약. 원본 모델과 피처 함수는 수정하지 않는다."""
 import copy
+import asyncio
 import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
+from threading import Event
 
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 from xgboost.core import XGBoostError
 
@@ -436,3 +439,357 @@ def test_invalid_internal_input_does_not_call_model_and_next_request_succeeds(cl
     recovered = client.post("/internal/infer", json=prediction_payload("/internal/infer"))
     assert recovered.status_code == 200
     assert len(predictor.calls) == 1
+
+
+def test_default_request_and_in_flight_limits(client):
+    capacity = client.app.state.model_capacity
+    assert capacity.maximum == 8
+    assert capacity.maximum_body == 1024 * 1024
+    assert capacity.body_read_timeout_ms == 2000
+    assert capacity.task_stall_ms == 30000
+    assert capacity.in_flight == 0
+
+
+@pytest.mark.parametrize("name,value", [
+    ("MODEL_MAX_IN_FLIGHT", "0"), ("MODEL_MAX_IN_FLIGHT", "-1"), ("MODEL_MAX_IN_FLIGHT", "no"),
+    ("MODEL_MAX_REQUEST_BYTES", "0"), ("MODEL_MAX_REQUEST_BYTES", "-1"), ("MODEL_MAX_REQUEST_BYTES", "1.5"),
+    ("MODEL_BODY_READ_TIMEOUT_MS", "0"), ("MODEL_BODY_READ_TIMEOUT_MS", "no"),
+    ("MODEL_TASK_STALL_MS", "0"), ("MODEL_TASK_STALL_MS", "-1"),
+])
+def test_invalid_capacity_configuration_fails_before_loading_model(monkeypatch, name, value):
+    monkeypatch.setenv(name, value)
+    loaded = []
+
+    def factory():
+        loaded.append(True)
+        return FakePredictor()
+
+    with pytest.raises(ValueError, match=name):
+        with TestClient(create_app(predictor_factory=factory)):
+            pytest.fail("invalid limits must fail startup")
+    assert loaded == []
+
+
+def test_default_body_boundary_and_oversize_content_length(client, predictor):
+    maximum = 1024 * 1024
+    payload = json.dumps({"agent": "Copilot", "files": [{}]}).encode()
+    exact = payload + b" " * (maximum - len(payload))
+    response = client.post("/predict", content=exact, headers={"Content-Type": "application/json"})
+    assert response.status_code == 200
+    assert len(predictor.calls) == 1
+    response = client.post("/predict", content=payload, headers={
+        "Content-Type": "application/json", "Content-Length": str(maximum + 1),
+    })
+    assert_error(response, 413, "payload_too_large")
+    assert len(predictor.calls) == 1
+    assert client.app.state.model_capacity.in_flight == 0
+
+
+@pytest.mark.parametrize("length", ["-1", "no", "1,2"])
+def test_invalid_content_length_is_400_without_inference(client, predictor, length):
+    response = client.post("/predict", content=b"{}", headers={"Content-Length": length})
+    assert_error(response, 400, "bad_request")
+    assert not predictor.calls
+
+
+def test_chunked_body_is_bounded_and_stops_reading_after_overflow(monkeypatch, predictor):
+    body = json.dumps({"agent": "Copilot", "files": [{}]}).encode()
+    maximum = len(body) + 5
+    monkeypatch.setenv("MODEL_MAX_REQUEST_BYTES", str(maximum))
+
+    async def scenario():
+        application = create_app(predictor_factory=lambda: predictor)
+        async with application.router.lifespan_context(application):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url="http://model") as active:
+                consumed = []
+
+                async def oversized():
+                    consumed.append("json")
+                    yield body
+                    consumed.append("overflow")
+                    yield b" " * 6
+                    raise AssertionError("body must not be read after exceeding its limit")
+
+                response = await active.post("/predict", content=oversized(), headers={"Content-Type": "application/json"})
+                assert_error(response, 413, "payload_too_large")
+                assert consumed == ["json", "overflow"]
+                assert not predictor.calls
+                assert application.state.model_capacity.in_flight == 0
+
+                async def exact():
+                    yield body[:8]
+                    yield body[8:]
+                    yield b" " * 5
+
+                recovered = await active.post("/predict", content=exact(), headers={"Content-Type": "application/json"})
+                assert recovered.status_code == 200
+                assert len(predictor.calls) == 1
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("ending", ["disconnect", "cancel"])
+def test_partial_body_termination_releases_slot_before_native_work(monkeypatch, predictor, ending):
+    monkeypatch.setenv("MODEL_MAX_IN_FLIGHT", "1")
+
+    async def scenario():
+        application = create_app(predictor_factory=lambda: predictor)
+        scope = {"type": "http", "method": "POST", "path": "/predict", "raw_path": b"/predict",
+                 "headers": [(b"content-type", b"application/json")], "query_string": b"",
+                 "scheme": "http", "http_version": "1.1", "server": ("model", 80),
+                 "client": ("client", 1234), "root_path": ""}
+        entered = asyncio.Event()
+        messages = []
+        reads = []
+
+        async def receive():
+            reads.append(True)
+            if len(reads) == 1:
+                return {"type": "http.request", "body": b"{", "more_body": True}
+            entered.set()
+            if ending == "disconnect":
+                return {"type": "http.disconnect"}
+            await asyncio.Event().wait()
+
+        async def send(message):
+            messages.append(message)
+
+        async with application.router.lifespan_context(application):
+            request = asyncio.create_task(application(scope, receive, send))
+            await asyncio.wait_for(entered.wait(), timeout=1)
+            if ending == "cancel":
+                assert application.state.model_capacity.in_flight == 1
+                request.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await request
+            else:
+                await request
+            assert application.state.model_capacity.in_flight == 0
+            assert messages == []
+            assert not predictor.calls
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url="http://model") as active:
+                assert (await active.post("/predict", json=EXAMPLE)).status_code == 200
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("mode", ["no-data", "slow-drip"])
+def test_total_body_read_timeout_releases_capacity_and_next_request_recovers(monkeypatch, predictor, mode):
+    monkeypatch.setenv("MODEL_MAX_IN_FLIGHT", "1")
+    monkeypatch.setenv("MODEL_BODY_READ_TIMEOUT_MS", "200")
+
+    async def scenario():
+        application = create_app(predictor_factory=lambda: predictor)
+        scope = {"type": "http", "method": "POST", "path": "/predict", "raw_path": b"/predict",
+                 "headers": [(b"content-type", b"application/json")], "query_string": b"",
+                 "scheme": "http", "http_version": "1.1", "server": ("model", 80),
+                 "client": ("client", 1234), "root_path": ""}
+        entered = asyncio.Event()
+        messages = []
+        chunks = []
+
+        async def receive():
+            entered.set()
+            if mode == "no-data":
+                await asyncio.Event().wait()
+            await asyncio.sleep(.03)  # 각 read는 짧아도 전체 기한을 계속 연장할 수 없다.
+            chunks.append(True)
+            return {"type": "http.request", "body": b" ", "more_body": True}
+
+        async def send(message):
+            messages.append(message)
+
+        async with application.router.lifespan_context(application):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url="http://model") as active:
+                request = asyncio.create_task(application(scope, receive, send))
+                await asyncio.wait_for(entered.wait(), timeout=1)
+                assert (await active.get("/health")).status_code == 200
+                assert application.state.model_capacity.in_flight == 1
+                await asyncio.wait_for(request, timeout=2)
+                start = next(message for message in messages if message["type"] == "http.response.start")
+                body = b"".join(message.get("body", b"") for message in messages if message["type"] == "http.response.body")
+                assert start["status"] == 408
+                assert dict(start["headers"])[b"connection"] == b"close"
+                assert json.loads(body)["error"]["code"] == "request_body_timeout"
+                assert application.state.model_capacity.in_flight == 0
+                assert not predictor.calls
+                if mode == "slow-drip":
+                    assert len(chunks) >= 2
+                recovered = await active.post("/predict", json=EXAMPLE)
+                assert recovered.status_code == 200
+    asyncio.run(scenario())
+
+
+class HeldPredictor(FakePredictor):
+    def __init__(self):
+        super().__init__()
+        self.started = Event()
+        self.release = Event()
+
+    def predict_features(self, features):
+        self.calls.append(copy.deepcopy(features))
+        self.started.set()
+        if not self.release.wait(5):
+            raise RuntimeError("test did not release native model work")
+        return self.probability
+
+
+async def wait_for_capacity_to_drain(application):
+    async def drained():
+        while application.state.model_capacity.in_flight:
+            await asyncio.sleep(.01)
+    await asyncio.wait_for(drained(), timeout=2)
+
+
+@pytest.mark.parametrize("path", ["/predict", "/internal/prepare", "/internal/infer"])
+def test_model_capacity_overflow_is_nonblocking_and_health_stays_available(monkeypatch, path):
+    monkeypatch.setenv("MODEL_MAX_IN_FLIGHT", "1")
+    predictor = HeldPredictor()
+
+    async def scenario():
+        application = create_app(predictor_factory=lambda: predictor)
+        async with application.router.lifespan_context(application):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url="http://model") as active:
+                first = asyncio.create_task(active.post("/predict", json=EXAMPLE))
+                try:
+                    assert await asyncio.to_thread(predictor.started.wait, 2)
+                    response = await asyncio.wait_for(active.post(path, json=prediction_payload(path)), timeout=1)
+                    assert_error(response, 503, "model_busy")
+                    assert response.headers["retry-after"] == "1"
+                    health = await asyncio.wait_for(active.get("/health"), timeout=1)
+                    assert health.status_code == 200
+                    assert application.state.model_capacity.in_flight == 1
+                    assert len(predictor.calls) == 1
+                finally:
+                    predictor.release.set()
+                    await asyncio.gather(first, return_exceptions=True)
+                await wait_for_capacity_to_drain(application)
+                assert (await active.post("/predict", json=EXAMPLE)).status_code == 200
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("path", ["/predict", "/internal/infer"])
+def test_cancelled_http_request_holds_slot_until_native_thread_finishes(monkeypatch, path):
+    monkeypatch.setenv("MODEL_MAX_IN_FLIGHT", "1")
+    predictor = HeldPredictor()
+
+    async def scenario():
+        application = create_app(predictor_factory=lambda: predictor)
+        async with application.router.lifespan_context(application):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url="http://model") as active:
+                first = asyncio.create_task(active.post(path, json=prediction_payload(path)))
+                try:
+                    assert await asyncio.to_thread(predictor.started.wait, 2)
+                    first.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await first
+                    assert application.state.model_capacity.in_flight == 1
+                    assert_error(await active.post("/predict", json=EXAMPLE), 503, "model_busy")
+                    assert len(predictor.calls) == 1
+                finally:
+                    predictor.release.set()
+                    await asyncio.gather(first, return_exceptions=True)
+                await wait_for_capacity_to_drain(application)
+                assert (await active.post("/predict", json=EXAMPLE)).status_code == 200
+    asyncio.run(scenario())
+
+
+def test_lifespan_shutdown_does_not_release_running_native_work(monkeypatch):
+    monkeypatch.setenv("MODEL_MAX_IN_FLIGHT", "1")
+    predictor = HeldPredictor()
+
+    async def scenario():
+        application = create_app(predictor_factory=lambda: predictor)
+        try:
+            async with application.router.lifespan_context(application):
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url="http://model") as active:
+                    first = asyncio.create_task(active.post("/predict", json=EXAMPLE))
+                    assert await asyncio.to_thread(predictor.started.wait, 2)
+                    first.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await first
+            assert application.state.model_capacity.in_flight == 1
+            assert not application.state.model_capacity.accepting
+        finally:
+            predictor.release.set()
+        await wait_for_capacity_to_drain(application)
+        async with application.router.lifespan_context(application):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url="http://model") as active:
+                assert (await active.post("/predict", json=EXAMPLE)).status_code == 200
+    asyncio.run(scenario())
+
+
+def test_readiness_reflects_real_capacity_after_http_cancellation(monkeypatch):
+    monkeypatch.setenv("MODEL_MAX_IN_FLIGHT", "1")
+    predictor = HeldPredictor()
+
+    async def scenario():
+        application = create_app(predictor_factory=lambda: predictor)
+        async with application.router.lifespan_context(application):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url="http://model") as active:
+                initial = await active.get("/ready")
+                assert initial.status_code == 200
+                assert initial.json()["status"] == "READY"
+                first = asyncio.create_task(active.post("/predict", json=EXAMPLE))
+                try:
+                    assert await asyncio.to_thread(predictor.started.wait, 2)
+                    busy = await asyncio.wait_for(active.get("/ready"), timeout=1)
+                    assert busy.status_code == 503
+                    assert busy.json()["status"] == "NOT_READY"
+                    assert (await active.get("/health")).status_code == 200
+                    first.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await first
+                    assert (await active.get("/ready")).status_code == 503
+                finally:
+                    predictor.release.set()
+                    await asyncio.gather(first, return_exceptions=True)
+                await wait_for_capacity_to_drain(application)
+                recovered = await active.get("/ready")
+                assert recovered.status_code == 200
+                assert recovered.json()["status"] == "READY"
+        assert not application.state.model_capacity.ready
+    asyncio.run(scenario())
+
+
+def test_health_detects_only_unfinished_native_work_over_its_stall_sla(monkeypatch):
+    monkeypatch.setenv("MODEL_MAX_IN_FLIGHT", "1")
+    predictor = HeldPredictor()
+
+    async def scenario():
+        application = create_app(predictor_factory=lambda: predictor)
+        async with application.router.lifespan_context(application):
+            clock = [0.0]
+            application.state.model_capacity._clock = lambda: clock[0]
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url="http://model") as active:
+                first = asyncio.create_task(active.post("/predict", json=EXAMPLE))
+                try:
+                    assert await asyncio.to_thread(predictor.started.wait, 2)
+                    clock[0] = 29.999
+                    assert (await active.get("/ready")).status_code == 503
+                    assert (await active.get("/health")).status_code == 200
+                    clock[0] = 30.001
+                    stalled = await active.get("/health")
+                    assert stalled.status_code == 503
+                    assert stalled.json()["status"] == "STALLED"
+                    first.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await first
+                    assert application.state.model_capacity.in_flight == 1
+                    assert (await active.get("/health")).status_code == 503
+                finally:
+                    predictor.release.set()
+                    await asyncio.gather(first, return_exceptions=True)
+                await wait_for_capacity_to_drain(application)
+                health = await active.get("/health")
+                assert health.status_code == 200
+                assert health.json()["status"] == "ok"
+    asyncio.run(scenario())
+
+
+def test_model_error_frees_single_capacity_slot(monkeypatch):
+    monkeypatch.setenv("MODEL_MAX_IN_FLIGHT", "1")
+    predictor = FakePredictor(failure=RuntimeError("temporary failure"))
+    with TestClient(create_app(predictor_factory=lambda: predictor)) as active:
+        assert_error(active.post("/predict", json=EXAMPLE), 500, "model_error")
+        assert active.app.state.model_capacity.in_flight == 0
+        predictor.failure = None
+        assert active.post("/predict", json=EXAMPLE).status_code == 200

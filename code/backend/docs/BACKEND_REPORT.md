@@ -1,6 +1,6 @@
 # 예측 API 구현과 실제 검증 — Java / Spring Boot
 
-2026-12-04 추가 장애 검증과 수정은 [장애 테스트 기록](FAILURE_TESTS.md)과 [최신 검증 요약](verification-summary.json)을 참고한다. 아래 응답 시간·화면·142/135개 테스트 수치는 2026-11-30 실행 기록이다.
+2026-12-04 추가 장애 검증과 수정은 [장애 테스트 기록](FAILURE_TESTS.md), [트래픽·종료 대응](TRAFFIC_RESILIENCE.md)과 [최신 검증 요약](verification-summary.json)을 참고한다. 아래 응답 시간·화면·142/135개 테스트 수치는 2026-11-30 실행 기록이다.
 
 ## 블로그에 넣을 설명
 

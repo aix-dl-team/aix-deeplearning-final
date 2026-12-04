@@ -17,6 +17,8 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.aix.prmerge.resilience.RequestBudget;
+
 /** Prediction results and distinct observed PRs, committed in one transaction. */
 @Repository
 public class PredictionStore {
@@ -71,9 +73,14 @@ public class PredictionStore {
         Objects.requireNonNull(identity, "identity");
         Objects.requireNonNull(action, "action");
         String repo = normalizeRepository(identity.repoFullName());
+        RequestBudget.check();
         return transactions.execute(status -> {
+            RequestBudget.check();
             lockRepository(repo);
-            return action.apply(resolvePrior(repo, identity));
+            RequestBudget.check();
+            T result = action.apply(resolvePrior(repo, identity));
+            RequestBudget.enforceBeforeCommit();
+            return result;
         });
     }
 
@@ -82,6 +89,7 @@ public class PredictionStore {
         Objects.requireNonNull(log, "log");
         String repo = normalizeRepository(log.repoFullName());
         transactions.executeWithoutResult(status -> {
+            RequestBudget.check();
             lockRepository(repo);
             jdbc.update("INSERT INTO prediction_log (" + LOG_COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     log.requestId(), offset(log.requestedAt()), repo, log.prNumber(), offset(log.createdAt()),
@@ -99,6 +107,7 @@ public class PredictionStore {
                             """, repo, log.prNumber(), offset(log.createdAt()), offset(log.requestedAt()));
                 }
             }
+            RequestBudget.enforceBeforeCommit();
         });
     }
 
@@ -146,9 +155,23 @@ public class PredictionStore {
         if (repo == null) {
             return;
         }
-        // MERGE handles the first request too, when no lock row exists yet.
-        jdbc.update("MERGE INTO repo_locks (repo_full_name) KEY (repo_full_name) VALUES (?)", repo);
-        jdbc.queryForObject("SELECT repo_full_name FROM repo_locks WHERE repo_full_name=? FOR UPDATE", String.class, repo);
+        Integer original = jdbc.queryForObject("CALL LOCK_TIMEOUT()", Integer.class);
+        long ceiling = original != null && original > 0 ? original : Integer.MAX_VALUE;
+        int bounded = (int) Math.max(1, Math.min(Integer.MAX_VALUE, RequestBudget.remainingMillis(ceiling)));
+        boolean changed = original != null && bounded != original;
+        if (changed) jdbc.execute("SET LOCK_TIMEOUT " + bounded);
+        try {
+            RequestBudget.check();
+            // MERGE handles the first request too, when no lock row exists yet.
+            jdbc.update("MERGE INTO repo_locks (repo_full_name) KEY (repo_full_name) VALUES (?)", repo);
+            jdbc.queryForObject("SELECT repo_full_name FROM repo_locks WHERE repo_full_name=? FOR UPDATE", String.class, repo);
+            RequestBudget.check();
+        } catch (RuntimeException exception) {
+            RequestBudget.check();
+            throw exception;
+        } finally {
+            if (changed) jdbc.execute("SET LOCK_TIMEOUT " + original);
+        }
     }
 
     private static String normalizeRepository(String raw) {

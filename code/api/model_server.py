@@ -1,5 +1,7 @@
 """DB 없는 내부 모델 API. 실행: uvicorn model_server:app --host 127.0.0.1 --port 8001."""
 from contextlib import asynccontextmanager
+from concurrent.futures import ThreadPoolExecutor
+import asyncio
 import hashlib
 import json
 import logging
@@ -7,13 +9,13 @@ import math
 import os
 from pathlib import Path
 import time
+from threading import Lock
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
-from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import pr_features
@@ -25,6 +27,7 @@ logger = logging.getLogger("pr_model_api")
 CATEGORICAL = {"agent", "lang", "task", "top_ext"}
 NULLABLE = {"top_ext", "additions", "deletions", "log_churn"}
 RATIOS = {"test_line_share", "doc_file_share"}
+MODEL_LEASE_KEY = "pr_model_request_lease"
 
 
 class InvalidPR(ValueError):
@@ -68,6 +71,178 @@ def error_response(status, code, message, headers=None):
     return JSONResponse(
         status_code=status, content={"error": {"code": code, "message": message}}, headers=headers,
     )
+
+
+def positive_environment_integer(name, default):
+    try:
+        value = int(os.environ.get(name, str(default)))
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a positive integer") from exc
+    if value < 1:
+        raise ValueError(f"{name} must be a positive integer")
+    return value
+
+
+class ModelCapacity:
+    """프로세스 안의 HTTP 요청과 아직 끝나지 않은 실제 native 작업을 함께 센다."""
+    def __init__(self):
+        self._lock = Lock()
+        self._active = 0
+        self.accepting = False
+        self.maximum = 8
+        self.maximum_body = 1024 * 1024
+        self.body_read_timeout_ms = 2000
+        self.task_stall_ms = 30000
+        self._tasks = {}
+        self._next_task = 0
+        self._clock = time.monotonic
+
+    def start(self, maximum, maximum_body, body_read_timeout_ms, task_stall_ms):
+        with self._lock:
+            self.maximum = maximum
+            self.maximum_body = maximum_body
+            self.body_read_timeout_ms = body_read_timeout_ms
+            self.task_stall_ms = task_stall_ms
+            self.accepting = True
+
+    def stop(self):
+        with self._lock:
+            self.accepting = False
+
+    @property
+    def in_flight(self):
+        with self._lock:
+            return self._active
+
+    @property
+    def ready(self):
+        with self._lock:
+            return self.accepting and self._active < self.maximum
+
+    @property
+    def stalled(self):
+        with self._lock:
+            now = self._clock()
+            return any((now - started) * 1000 >= self.task_stall_ms for started in self._tasks.values())
+
+    def begin_task(self):
+        with self._lock:
+            self._next_task += 1
+            token = self._next_task
+            self._tasks[token] = self._clock()
+            return token
+
+    def finish_task(self, token):
+        with self._lock:
+            self._tasks.pop(token, None)
+
+    def acquire(self):
+        with self._lock:
+            if not self.accepting or self._active >= self.maximum:
+                return None
+            self._active += 1
+        return ModelRequestLease(self)
+
+    def release(self):
+        with self._lock:
+            self._active -= 1
+
+
+class ModelRequestLease:
+    def __init__(self, capacity):
+        self.capacity = capacity
+        self._lock = Lock()
+        self._workers = 0
+        self._request_finished = False
+        self._released = False
+
+    def add_worker(self):
+        with self._lock:
+            self._workers += 1
+
+    def finish_worker(self):
+        with self._lock:
+            self._workers -= 1
+            self._release_if_finished()
+
+    def finish_request(self):
+        with self._lock:
+            self._request_finished = True
+            self._release_if_finished()
+
+    def _release_if_finished(self):
+        if self._request_finished and self._workers == 0 and not self._released:
+            self._released = True
+            self.capacity.release()
+
+
+class ModelTrafficMiddleware:
+    """본문은 상한 안에서만 버퍼링한다. 기다리는 요청 큐를 만들지 않는다."""
+    def __init__(self, app, capacity):
+        self.app, self.capacity = app, capacity
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or (scope["method"] == "GET" and scope["path"] in {"/health", "/ready"}):
+            return await self.app(scope, receive, send)
+        maximum = self.capacity.maximum_body
+        lengths = [value.strip() for key, value in scope.get("headers", []) if key.lower() == b"content-length"]
+        declared = None
+        if lengths:
+            try:
+                if len(lengths) != 1 or not lengths[0].isdigit():
+                    raise ValueError("invalid Content-Length")
+                declared = int(lengths[0])
+            except ValueError:
+                return await error_response(400, "bad_request", "Content-Length가 올바르지 않습니다")(scope, receive, send)
+            if declared > maximum:
+                return await self.too_large(scope, receive, send)
+        lease = self.capacity.acquire()
+        if lease is None:
+            return await error_response(503, "model_busy", "모델 서버가 사용 중입니다. 잠시 후 다시 요청하세요",
+                                        headers={"Retry-After": "1", "Connection": "close"})(scope, receive, send)
+        try:
+            chunks, length, overflow = [], 0, False
+            try:
+                # 전체 본문 수신 기한이며, 조금씩 도착하는 chunk로 기한을 연장하지 않는다.
+                async with asyncio.timeout(self.capacity.body_read_timeout_ms / 1000):
+                    while True:
+                        message = await receive()
+                        if message["type"] == "http.disconnect":
+                            return
+                        chunk = message.get("body", b"")
+                        length += len(chunk)
+                        if length > maximum:
+                            overflow = True
+                            break
+                        if chunk:
+                            chunks.append(chunk)
+                        if not message.get("more_body", False):
+                            break
+            except TimeoutError:
+                return await error_response(408, "request_body_timeout", "요청 본문 수신 시간이 초과되었습니다",
+                                            headers={"Connection": "close"})(scope, receive, send)
+            if overflow:
+                return await self.too_large(scope, receive, send)
+            if declared is not None and length != declared:
+                return await error_response(400, "bad_request", "Content-Length와 본문 길이가 다릅니다")(scope, receive, send)
+            body = b"".join(chunks)
+            replayed = False
+
+            async def replay():
+                nonlocal replayed
+                if not replayed:
+                    replayed = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                return await receive()
+
+            scope[MODEL_LEASE_KEY] = lease
+            await self.app(scope, replay, send)
+        finally:
+            lease.finish_request()
+
+    async def too_large(self, scope, receive, send):
+        return await error_response(413, "payload_too_large", "요청 본문이 모델 서버의 크기 제한을 초과했습니다",
+                                    headers={"Connection": "close"})(scope, receive, send)
 
 
 class ModelService:
@@ -168,17 +343,33 @@ class ModelService:
 
 
 def create_app(predictor_factory=None):
+    capacity = ModelCapacity()
+
     @asynccontextmanager
     async def lifespan(app):
+        maximum = positive_environment_integer("MODEL_MAX_IN_FLIGHT", 8)
+        maximum_body = positive_environment_integer("MODEL_MAX_REQUEST_BYTES", 1024 * 1024)
+        body_timeout = positive_environment_integer("MODEL_BODY_READ_TIMEOUT_MS", 2000)
+        task_stall = positive_environment_integer("MODEL_TASK_STALL_MS", 30000)
         factory = predictor_factory or (
             lambda: MergePredictor(model_dir=os.environ.get("PR_API_MODEL_DIR", str(HERE)))
         )
         # 워커가 시작될 때 한 번만 로드한다. DB/Redis와 Java 이력 계산은 사용하지 않는다.
         app.state.predictor = factory()
         app.state.service = ModelService(app.state.predictor)
-        yield
+        executor = ThreadPoolExecutor(max_workers=maximum, thread_name_prefix="pr-model")
+        app.state.model_executor = executor
+        app.state.model_capacity = capacity
+        capacity.start(maximum, maximum_body, body_timeout, task_stall)
+        try:
+            yield
+        finally:
+            capacity.stop()
+            # 실행 중 native 연산을 강제로 취소하지 않는다. 실제 완료 callback이 슬롯을 반환한다.
+            executor.shutdown(wait=False, cancel_futures=False)
 
     app = FastAPI(title="Internal PR Model API", version="1.0.0", lifespan=lifespan)
+    app.add_middleware(ModelTrafficMiddleware, capacity=capacity)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):
@@ -202,9 +393,29 @@ def create_app(predictor_factory=None):
             return None
         return raw
 
-    async def invoke(function, *args):
+    async def invoke(request, function, *args):
         try:
-            return await run_in_threadpool(function, *args)
+            lease = request.scope[MODEL_LEASE_KEY]
+            lease.add_worker()
+
+            def compute():
+                token = capacity.begin_task()
+                try:
+                    return function(*args)
+                finally:
+                    capacity.finish_task(token)
+
+            try:
+                native = app.state.model_executor.submit(compute)
+            except BaseException:
+                lease.finish_worker()
+                raise
+            # concurrent.Future는 실행 중 작업의 취소를 허용하지 않는다. HTTP task가 취소돼도
+            # 실제 thread 완료 전에는 이 callback이 슬롯을 반환할 수 없다.
+            native.add_done_callback(lambda completed: lease.finish_worker())
+            response = asyncio.wrap_future(native)
+            response.add_done_callback(lambda completed: None if completed.cancelled() else completed.exception())
+            return await asyncio.shield(response)
         except ModelVersionMismatch as exc:
             return error_response(409, "model_version_mismatch", str(exc))
         except InvalidPR as exc:
@@ -213,25 +424,34 @@ def create_app(predictor_factory=None):
             logger.exception("Model preparation or inference failed")
             return error_response(500, "model_error", "피처 계산 또는 모델 예측 중 오류가 발생했습니다")
 
-    errors = {status: {"model": ErrorResponse} for status in (400, 422, 500)}
+    errors = {status: {"model": ErrorResponse} for status in (400, 408, 413, 422, 500, 503)}
 
     @app.get("/health")
-    def health():
+    async def health():
+        if capacity.stalled:
+            return JSONResponse(status_code=503, content={"status": "STALLED", "model_version": app.state.service.model_version})
         return {"status": "ok", "model_version": app.state.service.model_version}
+
+    @app.get("/ready")
+    async def ready():
+        available = capacity.ready
+        return JSONResponse(status_code=200 if available else 503, content={
+            "status": "READY" if available else "NOT_READY", "model_version": app.state.service.model_version,
+        })
 
     @app.post("/predict", response_model=PredictionResponse, responses=errors)
     async def predict(pr: PRRequest, request: Request):
         raw = await raw_json(request)
         if raw is None:
             return error_response(400, "bad_request", "NaN, Infinity 또는 유효하지 않은 Unicode는 사용할 수 없습니다")
-        return await invoke(app.state.service.predict, raw)
+        return await invoke(request, app.state.service.predict, raw)
 
     @app.post("/internal/prepare", response_model=PreparationResponse, responses=errors)
     async def prepare(pr: PRRequest, request: Request):
         raw = await raw_json(request)
         if raw is None:
             return error_response(400, "bad_request", "NaN, Infinity 또는 유효하지 않은 Unicode는 사용할 수 없습니다")
-        return await invoke(app.state.service.prepare, raw)
+        return await invoke(request, app.state.service.prepare, raw)
 
     @app.post(
         "/internal/infer", response_model=InferenceResponse,
@@ -240,7 +460,7 @@ def create_app(predictor_factory=None):
     async def infer(payload: InferenceRequest, request: Request):
         if await raw_json(request) is None:
             return error_response(400, "bad_request", "NaN, Infinity 또는 유효하지 않은 Unicode는 사용할 수 없습니다")
-        return await invoke(app.state.service.infer, payload.model_version, payload.features)
+        return await invoke(request, app.state.service.infer, payload.model_version, payload.features)
 
     return app
 

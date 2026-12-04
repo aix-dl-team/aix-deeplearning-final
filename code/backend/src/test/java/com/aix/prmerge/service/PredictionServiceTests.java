@@ -56,6 +56,8 @@ class PredictionServiceTests {
 
     @BeforeEach
     void setup() throws Exception {
+        jdbc.update("DELETE FROM idempotency_results");
+        jdbc.update("DELETE FROM idempotency_locks");
         jdbc.update("DELETE FROM prediction_log");
         jdbc.update("DELETE FROM observed_prs");
         jdbc.update("DELETE FROM repo_locks");
@@ -306,5 +308,86 @@ class PredictionServiceTests {
                 .containsExactlyInAnyOrder(0L, 1L, 2L, 3L, 4L);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM observed_prs", Integer.class)).isEqualTo(5);
         verify(model, times(6)).infer(any());
+    }
+
+    @Test
+    void keyedReplayReturnsCommittedPredictionWithoutCallingUnavailableModelAgain() {
+        request.remove("repo_prior_prs");
+        request.put("pr_number", 1);
+        ValidatedRequest validated = validator.validate(request);
+        PredictionOutcome first = service.predict(validated, "replay-after-response-loss");
+        doThrow(new ApiException(500, "model_error", "model is now unavailable")).when(model).prepare(any());
+
+        PredictionOutcome replay = service.predict(validated, "replay-after-response-loss");
+        assertThat(replay.requestId()).isEqualTo(first.requestId());
+        assertThat(replay.mergeProbability()).isEqualTo(first.mergeProbability());
+        assertThat(replay.modelVersion()).isEqualTo(first.modelVersion());
+        assertThat(replay.elapsedMs()).isEqualTo(first.elapsedMs());
+        assertThat(store.recent(100)).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM observed_prs", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM idempotency_results", Integer.class)).isEqualTo(1);
+        verify(model, times(1)).prepare(any());
+        verify(model, times(1)).infer(any());
+    }
+
+    @Test
+    void sameKeyWithDifferentJsonReturnsConflictBeforeAnotherModelCall() {
+        request.put("pr_number", 1);
+        service.predict(validator.validate(request), "conflicting-request");
+        request.put("title", "fix: a different change");
+
+        assertThatThrownBy(() -> service.predict(validator.validate(request), "conflicting-request"))
+                .isInstanceOfSatisfying(ApiException.class, error -> {
+                    assertThat(error.status()).isEqualTo(409);
+                    assertThat(error.code()).isEqualTo("idempotency_conflict");
+                });
+        assertThat(store.recent(100)).hasSize(1);
+        verify(model, times(1)).prepare(any());
+        verify(model, times(1)).infer(any());
+    }
+
+    @Test
+    void failedKeyedPredictionCanBeRetriedWithoutLeavingAnObservation() {
+        request.remove("repo_prior_prs");
+        request.put("pr_number", 1);
+        when(model.infer(any())).thenThrow(new ApiException(500, "model_error", "failed inference"));
+        ValidatedRequest validated = validator.validate(request);
+
+        assertThatThrownBy(() -> service.predict(validated, "retry-failed-attempt")).isInstanceOf(ApiException.class);
+        assertThat(store.recent(100)).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM observed_prs", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM idempotency_results", Integer.class)).isZero();
+
+        doReturn(new ModelPrediction(0.9165, "v1", 2.0)).when(model).infer(any());
+        PredictionOutcome recovered = service.predict(validated, "retry-failed-attempt");
+        assertThat(store.findById(recovered.requestId()).orElseThrow().repoPriorPrs()).isZero();
+        assertThat(store.recent(100)).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM idempotency_results", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void concurrentKeyedRequestsUseOneModelCallAndOneLog() throws Exception {
+        request.remove("repo_prior_prs");
+        request.put("pr_number", 1);
+        ValidatedRequest validated = validator.validate(request);
+        CyclicBarrier ready = new CyclicBarrier(6);
+        List<PredictionOutcome> results = new ArrayList<>();
+        try (ExecutorService workers = Executors.newFixedThreadPool(6)) {
+            List<Future<PredictionOutcome>> futures = new ArrayList<>();
+            for (int i = 0; i < 6; i++) {
+                futures.add(workers.submit(() -> {
+                    ready.await(5, TimeUnit.SECONDS);
+                    return service.predict(validated, "parallel-retry");
+                }));
+            }
+            for (Future<PredictionOutcome> future : futures) results.add(future.get(10, TimeUnit.SECONDS));
+        }
+        assertThat(results).hasSize(6);
+        assertThat(results).extracting(PredictionOutcome::requestId).containsOnly(results.getFirst().requestId());
+        assertThat(store.recent(100)).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM observed_prs", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM idempotency_results", Integer.class)).isEqualTo(1);
+        verify(model, times(1)).prepare(any());
+        verify(model, times(1)).infer(any());
     }
 }
