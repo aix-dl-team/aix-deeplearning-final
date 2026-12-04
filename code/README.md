@@ -31,7 +31,7 @@
 
 ## 그 밖의 폴더
 
-- `backend/`: Java/Spring Boot 외부 API·검증·H2 이력·Redis 캐시. [실행·리뷰 안내](backend/README.md), [아키텍처](backend/docs/architecture.png), [실제 Java 연동 결과](backend/docs/BACKEND_REPORT.md)를 참고한다.
+- `backend/`: Java/Spring Boot 외부 API·검증·H2 이력·Redis 캐시·트래픽 제한·요청 키 재시도·종료/복구. [실행·리뷰 안내](backend/README.md), [아키텍처](backend/docs/architecture.png), [실제 Java 연동 결과](backend/docs/BACKEND_REPORT.md), [장애 대응과 감시 실행](backend/docs/TRAFFIC_RESILIENCE.md)을 참고한다.
 - `api/`: [공동 API 명세](api/API_SPEC.md), 공통 피처 함수와 R1 모델, Java에서 호출하는 내부 FastAPI(`model_server.py`). `backend_app.py`와 [README_BACKEND.md](api/README_BACKEND.md)·[BACKEND_REPORT.md](api/BACKEND_REPORT.md)는 이전 Python+SQLite 초안 자료다.
 - `r3/`: CodeBERT 임베딩(R3) 실험 노트북(Colab용)과 실행 가이드. 노트북이 읽는 표본 데이터 `r3_sample.parquet`(약 79MB, 표본 PR 6만 개의 R0·R1 피처와 diff)는 용량 때문에 저장소에 올리지 않았다. 같은 표본 PR 목록은 `data/sample_ids.parquet`에 있고, diff는 `scripts/r2_extract.py`로 다시 뽑을 수 있다.
 - `results/error_analysis/`: 틀린 사례 분석(블로그 결과 4). `sample.csv`는 뽑은 PR 50개, `stats.json`은 그룹별 개수, `틀린사례분석_R1.xlsx`는 PR마다 이유 코드·근거·확신도를 적은 분석표와 자동 집계다. 분류는 AI 도구(Claude)가 각 PR의 대화 기록을 읽고 1차로 한 뒤 팀원이 검토했다.
