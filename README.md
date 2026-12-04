@@ -32,16 +32,7 @@ R1까지는 들인 만큼 좋아졌지만, R2와 R3는 시간을 훨씬 더 쓰�
 ## 실행
 
 - **실험 다시 하기:** [code/README.md](code/README.md)의 순서대로 실행한다.
-- **예측 API:** 저장소 루트에서 `./run_stack.sh`로 Java(8080)·Python 모델(8001)·Redis(6380)를 실행하고 `./stop_stack.sh`로 끈다. Redis 없이 쓰려면 `./run_stack.sh --no-cache`. 환경 준비는 [code/backend/README.md](code/backend/README.md), 전체 검증은 `./verify_project.sh`.
-- **장애 감시 실행:** 환경과 JAR를 준비한 뒤 `./run_python.sh scripts/supervise_stack.py --skip-build`를 foreground로 실행한다. 이 명령은 기존 로컬 스택을 재시작하며, 감시 중 프로세스 종료·지속적인 health 실패에 자동 복구한다. 종료는 Ctrl+C. 설정과 한계는 [장애 대응 가이드](code/backend/docs/TRAFFIC_RESILIENCE.md)를 참고한다.
-- 백엔드 자료: [아키텍처 그림](code/backend/docs/architecture.png) · [구현·검증 보고](code/backend/docs/BACKEND_REPORT.md) · [코드 리뷰 순서](code/backend/docs/CODE_REVIEW.md) · [Redis 실습](code/backend/docs/REDIS_LAB.md) · [인계·데모 순서](code/backend/docs/HANDOFF.md) · [장애 대응](code/backend/docs/TRAFFIC_RESILIENCE.md) · [검증 요약](code/backend/docs/verification-summary.json)
-- `code/api/backend_app.py`, [README_BACKEND.md](code/api/README_BACKEND.md), [BACKEND_REPORT.md](code/api/BACKEND_REPORT.md)는 Java 백엔드 이전의 Python+SQLite 초안 자료다(`./run_api.sh`).
-
-## 예측 API 장애 대응과 검증
-
-Java는 기본 동시 처리 8개·본문 1MiB·요청 예산 8초를 적용하고, 초과 요청이나 모델·DB의 일시 장애에는 유한 대기와 오류 응답을 사용한다. 같은 `Idempotency-Key`와 JSON을 재전송하면 H2에 저장된 최초 성공 결과·ID를 돌려줘 응답 유실 뒤 중복 저장을 막는다. 모델 장애 반복 호출 차단, Redis 장애 우회, 정상 종료 시 진행 중 요청 처리도 포함한다.
-
-2026-12-04 전체 검증에서 Java **260개**, Python **263개**, 실제 통합 시나리오 **57개**(기존 HTTP 장애 36개·트래픽/종료 15개·자동 복구 6개)가 통과했다. [검증 요약](code/backend/docs/verification-summary.json)에 실행 근거가 있다. 단일 로컬 스택의 검증이며, 강제 종료 중 연결은 끊길 수 있어 같은 요청 키로 다시 확인한다. 자동 재시작은 위 감시기를 실행할 때 동작한다.
+- **예측 API:** 저장소 루트에서 `./run_stack.sh`로 실행한다. 환경 준비·API 명세·운영 및 검증은 [백엔드 안내](code/backend/README.md)를 참고한다.
 
 ## 팀
 
