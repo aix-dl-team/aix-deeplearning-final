@@ -88,12 +88,13 @@ class ModelService:
         )
         if not has_files:
             raise InvalidPR("파일 변경 정보가 없는 PR은 예측할 수 없습니다")
+        # 문서에 정의된 잘못된 agent/빈 변경 목록은 위에서 이미 걸렀다.
+        # 그 이후 계산기의 예외나 잘못된 출력은 클라이언트 오류가 아닌 서버 오류다.
+        features = pr_features.build_features(raw)
         try:
-            features = pr_features.build_features(raw)
-        except ValueError as exc:
-            raise InvalidPR(str(exc)) from exc
-        if set(features) != set(self.predictor.features):
-            raise RuntimeError("모델 메타데이터와 피처 함수의 입력 항목이 일치하지 않습니다")
+            self.validate_features(features)
+        except InvalidPR as exc:
+            raise RuntimeError("모델 메타데이터 또는 피처 함수의 출력이 올바르지 않습니다") from exc
         return features
 
     def prepare(self, raw):
@@ -140,7 +141,7 @@ class ModelService:
 
     def probability(self, features):
         probability = self.predictor.predict_features(features)
-        if not math.isfinite(probability) or not 0 <= probability <= 1:
+        if isinstance(probability, bool) or not math.isfinite(probability) or not 0 <= probability <= 1:
             raise RuntimeError("모델이 유효하지 않은 확률을 반환했습니다")
         return round(probability, 4)
 

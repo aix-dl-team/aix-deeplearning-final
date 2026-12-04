@@ -227,7 +227,9 @@ cd code/backend
 ./verify_project.sh
 ```
 
-현재 전체 검증은 프로젝트의 네이티브 Redis와 기본 포트 `8080`·`8001`·`6380`을 사용한다. Java/Python 테스트, 실제 모델 통신, TTL·장애·복구, 캐시 비활성화, H2 재시작 보존 등을 확인하고 `code/backend/artifacts/project_verification.json`에 결과를 저장한다. 합성 검증 요청은 H2에 남으며 마지막에는 TTL 60초의 기본 스택을 실행해 둔다. `./verify_project.sh --skip-tests`는 기존 JAR·테스트 결과를 사용하므로 소스 변경 뒤 최종 검증에는 전체 명령을 사용한다.
+현재 전체 검증은 프로젝트의 네이티브 Redis와 기본 포트 `8080`·`8001`·`6380`을 사용한다. Java/Python 테스트, 실제 모델 통신, TTL·장애·복구, 캐시 비활성화, H2 재시작 보존 및 별도 프로세스·임시 DB에서의 장애 주입을 확인하고 `code/backend/artifacts/project_verification.json`에 결과를 저장한다. 기본 스택의 합성 검증 요청은 H2에 남으며 마지막에는 TTL 60초의 기본 스택을 실행해 둔다. `./verify_project.sh --skip-tests`는 기존 JAR·테스트 결과를 사용하므로 소스 변경 뒤 최종 검증에는 전체 명령을 사용한다.
+
+장애 주입만 실행하려면 JAR 빌드 후 `./run_python.sh scripts/verify_failures.py`를 사용한다. 이 단계는 기본 스택과 별개인 루프백 포트·자식 프로세스·임시 H2만 사용한다. [장애 시나리오와 복구 기준](docs/FAILURE_TESTS.md)에 캐시 손상·쓰기 거부·무응답, 모델 계약 위반·timeout, DB 저장 실패·잠금·복구를 정리했다.
 
 통합 부분만 재실행하려면 저장소 루트에서 다음을 실행한다. 장애 검증은 스크립트가 띄운 전용 Redis·모델 프로세스만 잠시 중지하고 복구한다. 성공 요청은 로컬 H2에 남는다. 이 검증기는 외부 Redis를 지원하지 않으며, 시작·종료·다른 검증 명령과 동시에 실행할 수 없다.
 

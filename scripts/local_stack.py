@@ -4,9 +4,11 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import socket
 import subprocess
+import tempfile
 import time
 import urllib.request
 
@@ -83,6 +85,19 @@ def spawn(name, command, cwd, env, state):
     return process
 
 
+def snapshot_application(jar):
+    """실행할 JAR는 Gradle이 재작성하는 build/libs와 다른 파일로 고정한다."""
+    destination = STATE / "application.jar"
+    with tempfile.NamedTemporaryFile(prefix=".application-", suffix=".jar.tmp", dir=STATE, delete=False) as stream:
+        temporary = Path(stream.name)
+    try:
+        shutil.copy2(jar, temporary)
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return destination
+
+
 def start(args):
     STATE.mkdir(parents=True, exist_ok=True)
     stop()
@@ -133,7 +148,10 @@ def start(args):
                     "REDIS_HOST": "127.0.0.1", "REDIS_PORT": str(args.redis_port),
                     "CACHE_ENABLED": "false" if args.no_cache else "true",
                     "CACHE_TTL_SECONDS": str(args.ttl)})
-        java_process = spawn("java", [java, "-jar", str(jar)], backend, env, processes)
+        # start()는 이전 owned 프로세스 종료를 확인한 후에만 이 파일을 교체한다.
+        # 실행 중 bootJar/clean이 build/libs를 바꿔도 Spring의 지연 클래스 로딩에는 영향이 없다.
+        executable_jar = snapshot_application(jar)
+        java_process = spawn("java", [java, "-jar", str(executable_jar)], backend, env, processes)
         wait_http(args.port, process=java_process)
         print(f"Java API: http://127.0.0.1:{args.port}/docs")
         print(f"Model API: http://127.0.0.1:{args.model_port}/docs")

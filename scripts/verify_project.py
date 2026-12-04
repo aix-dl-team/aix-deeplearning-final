@@ -184,6 +184,9 @@ def main():
             cli_log = run("predict_cli", [PYTHON, "code/api/predict.py", "code/api/example_request.json"])
             cli = json.loads(cli_log.read_text())
             require(cli["merge_probability"] == .9165, "original CLI sample changed")
+            run("fault_injection", [PYTHON, "scripts/verify_failures.py"])
+            report["fault_injection"] = json.loads((ARTIFACTS / "failure_verification.json").read_text())
+            require(report["fault_injection"]["result"] == "PASS", "isolated fault injection failed")
             touched = True
             run("start_ttl2", [ROOT / "run_stack.sh", "--skip-build", "--ttl", "2"])
             run("cache_and_failures", [PYTHON, "scripts/verify_stack.py", "--ttl-test", "--failure-checks"])

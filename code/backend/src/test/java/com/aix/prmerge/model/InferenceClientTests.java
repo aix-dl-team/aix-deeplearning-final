@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
@@ -31,6 +32,9 @@ class InferenceClientTests {
     private final JsonMapper mapper = JsonMapper.builder().build();
     private final AtomicReference<Reply> reply = new AtomicReference<>();
     private final AtomicReference<Received> received = new AtomicReference<>();
+    private final AtomicReference<byte[]> rawResponse = new AtomicReference<>();
+    private final AtomicBoolean chunkedResponse = new AtomicBoolean();
+    private final AtomicBoolean truncatedResponse = new AtomicBoolean();
     private final CountDownLatch requestReceived = new CountDownLatch(1);
     private final CountDownLatch headersSent = new CountDownLatch(1);
     private HttpServer server;
@@ -101,9 +105,9 @@ class InferenceClientTests {
     @ParameterizedTest
     @ValueSource(ints = {400, 422})
     void forwardsInputErrorStatusCodeAndMessage(int status) {
-        reply.set(new Reply(status, """
-                {"error":{"code":"from-model","message":"파일 정보를 확인하세요"}}
-                """, 0));
+        String code = status == 400 ? "bad_request" : "invalid_pr";
+        reply.set(new Reply(status, "{\"error\":{\"code\":\"" + code
+                + "\",\"message\":\"파일 정보를 확인하세요\"}}", 0));
 
         assertThatThrownBy(() -> client.prepare(mapper.createObjectNode()))
                 .isInstanceOfSatisfying(ApiException.class, error -> {
@@ -151,6 +155,147 @@ class InferenceClientTests {
             reply.set(new Reply(200, mapper.writeValueAsString(invalid), 0));
             assertModelError(() -> client.prepare(mapper.createObjectNode()));
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"wrong_name", "unsupported_agent", "string_type", "required_null", "nullable_type",
+            "negative_integer", "fractional_integer", "boolean_integer", "invalid_flag", "invalid_ratio", "negative_churn"})
+    void seventeenFieldsAreInsufficientWhenThePreparedFeatureContractIsBroken(String problem) {
+        ObjectNode response = preparationResponse();
+        ObjectNode values = (ObjectNode) response.get("features");
+        switch (problem) {
+            case "wrong_name" -> {
+                values.remove("stars");
+                values.put("unrelated_counter", 350);
+            }
+            case "unsupported_agent" -> values.put("agent", "unknown_agent");
+            case "string_type" -> values.put("lang", true);
+            case "required_null" -> values.putNull("task");
+            case "nullable_type" -> values.put("top_ext", 1);
+            case "negative_integer" -> values.put("deletions", -1);
+            case "fractional_integer" -> values.put("stars", 1.5);
+            case "boolean_integer" -> values.put("n_files", true);
+            case "invalid_flag" -> values.put("has_test", 2);
+            case "invalid_ratio" -> values.put("test_line_share", 1.01);
+            case "negative_churn" -> values.put("log_churn", -0.1);
+            default -> throw new AssertionError(problem);
+        }
+        assertThat(values.size()).isEqualTo(17);
+        reply.set(new Reply(200, mapper.writeValueAsString(response), 0));
+
+        assertModelError(() -> client.prepare(mapper.createObjectNode()));
+    }
+
+    @Test
+    void validLargeAggregatedIntegersAndUnseenCategoriesArePreserved() {
+        ObjectNode response = preparationResponse();
+        ObjectNode values = (ObjectNode) response.get("features");
+        BigInteger additions = new BigInteger("18446744073709551614");
+        values.put("additions", additions);
+        values.put("lang", "unseen language");
+        values.put("task", "unseen task");
+        values.put("top_ext", "unseen extension");
+        reply.set(new Reply(200, mapper.writeValueAsString(response), 0));
+
+        JsonNode actual = client.prepare(mapper.createObjectNode()).features();
+
+        assertThat(actual.get("additions").bigIntegerValue()).isEqualTo(additions);
+        assertThat(actual.get("lang").stringValue()).isEqualTo("unseen language");
+        assertThat(actual.get("task").stringValue()).isEqualTo("unseen task");
+        assertThat(actual.get("top_ext").stringValue()).isEqualTo("unseen extension");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "null", "[]", "{}", "{\"error\":[]}",
+            "{\"error\":{\"message\":null}}", "{\"error\":{\"message\":7}}", "{\"error\":{\"message\":\" \"}}"})
+    void brokenUpstreamErrorEnvelopeIsAModelFailureRatherThanAClientError(String body) {
+        for (int status : new int[]{400, 422}) {
+            reply.set(new Reply(status, body, 0));
+            assertModelError(() -> client.prepare(mapper.createObjectNode()));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"missing", "null", "number", "server_error", "unknown", "blank", "opposite_status"})
+    void upstreamErrorCodeMustMatchItsClientErrorStatus(String problem) {
+        for (int status : new int[]{400, 422}) {
+            ObjectNode response = mapper.createObjectNode();
+            ObjectNode error = response.putObject("error");
+            error.put("message", "입력을 확인하세요");
+            switch (problem) {
+                case "missing" -> { }
+                case "null" -> error.putNull("code");
+                case "number" -> error.put("code", 400);
+                case "server_error" -> error.put("code", "model_error");
+                case "unknown" -> error.put("code", "unknown_code");
+                case "blank" -> error.put("code", " ");
+                case "opposite_status" -> error.put("code", status == 400 ? "invalid_pr" : "bad_request");
+                default -> throw new AssertionError(problem);
+            }
+            reply.set(new Reply(status, mapper.writeValueAsString(response), 0));
+
+            assertModelError(() -> client.prepare(mapper.createObjectNode()));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "trailing-not-json"})
+    void aSecondJsonValueOrTrailingGarbageCannotBeAcceptedAsASuccess(String suffix) {
+        reply.set(new Reply(200, mapper.writeValueAsString(preparationResponse()) + suffix, 0));
+
+        assertModelError(() -> client.prepare(mapper.createObjectNode()));
+    }
+
+    @Test
+    void invalidUtf8InAnOtherwiseValidResponseIsRejectedInsteadOfReplaced() {
+        String body = mapper.writeValueAsString(preparationResponse());
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        bytes[body.indexOf("Python")] = (byte) 0xff;
+        rawResponse.set(bytes);
+        reply.set(new Reply(200, body, 0));
+
+        assertModelError(() -> client.prepare(mapper.createObjectNode()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void oversizedFixedOrChunkedBodyIsRejectedAndTheClientCanRecover(boolean chunked) {
+        ObjectNode oversized = preparationResponse();
+        oversized.put("padding", "x".repeat(1024 * 1024));
+        chunkedResponse.set(chunked);
+        reply.set(new Reply(200, mapper.writeValueAsString(oversized), 0));
+
+        assertModelError(() -> client.prepare(mapper.createObjectNode()));
+
+        chunkedResponse.set(false);
+        reply.set(new Reply(200, mapper.writeValueAsString(preparationResponse()), 0));
+        assertThat(client.prepare(mapper.createObjectNode()).modelVersion()).isEqualTo("r1-test");
+    }
+
+    @Test
+    void prematurelyClosedResponseIsA500ModelError() {
+        truncatedResponse.set(true);
+        reply.set(new Reply(200, mapper.writeValueAsString(preparationResponse()), 0));
+        InferenceClient impatient = new InferenceClient(mapper, baseUrl, 500, 500);
+
+        assertModelError(() -> impatient.prepare(mapper.createObjectNode()));
+    }
+
+    @Test
+    void refusedConnectionIsA500ModelError() {
+        server.stop(0);
+        server = null;
+
+        assertModelError(() -> client.prepare(mapper.createObjectNode()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "true", "\"0.5\"", "-0.001", "1.001", "1e400"})
+    void invalidProbabilityCannotBecomeASuccessfulPrediction(String probability) {
+        reply.set(new Reply(200, "{\"model_version\":\"r1-test\",\"merge_probability\":" + probability
+                + ",\"inference_elapsed_ms\":1}", 0));
+
+        assertModelError(() -> client.infer(prepared()));
     }
 
     @Test
@@ -272,10 +417,11 @@ class InferenceClientTests {
                     new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
             requestReceived.countDown();
             Reply next = reply.get();
-            byte[] body = next.body().getBytes(StandardCharsets.UTF_8);
+            byte[] body = rawResponse.get() != null ? rawResponse.get() : next.body().getBytes(StandardCharsets.UTF_8);
+            long contentLength = chunkedResponse.get() ? 0 : body.length + (truncatedResponse.get() ? 20 : 0);
             exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
             if (next.headersFirst()) {
-                exchange.sendResponseHeaders(next.status(), body.length);
+                exchange.sendResponseHeaders(next.status(), contentLength);
                 exchange.getResponseBody().write(body, 0, 1);
                 exchange.getResponseBody().flush();
                 headersSent.countDown();
@@ -289,7 +435,7 @@ class InferenceClientTests {
             if (next.headersFirst()) {
                 exchange.getResponseBody().write(body, 1, body.length - 1);
             } else {
-                exchange.sendResponseHeaders(next.status(), body.length);
+                exchange.sendResponseHeaders(next.status(), contentLength);
                 exchange.getResponseBody().write(body);
             }
         }
