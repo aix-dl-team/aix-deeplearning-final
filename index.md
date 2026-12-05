@@ -12,9 +12,9 @@ toc_sticky: true
 - 전성민, 컴퓨터소프트웨어학부, 2021084293
 - 정하랑, 컴퓨터소프트웨어학부, 2021007274
 
-**발표 영상:** [https://youtu.be/tNz7cEBmwsI](https://youtu.be/tNz7cEBmwsI) (8분 26초, 발표: 강현빈)
+**발표 영상:** [https://youtu.be/RdlDws-dOW4](https://youtu.be/RdlDws-dOW4) (9분 28초, 발표: 강현빈)
 
-{% include video id="tNz7cEBmwsI" provider="youtube" %}
+{% include video id="RdlDws-dOW4" provider="youtube" %}
 
 **목차**
 
